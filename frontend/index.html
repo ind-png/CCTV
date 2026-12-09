@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CCTV Operations &amp; Intelligence Dashboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/style.css?v=20261119-dark-sidebar-v1">
+</head>
+<body>
+
+    <div class="app-layout">
+        
+        <!-- ================================================================= -->
+        <!-- VERTICAL SIDEBAR NAVIGATION                                       -->
+        <!-- ================================================================= -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <div class="logo-box">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M23 7l-7 5 7 5V7z"></path>
+                        <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
+                    </svg>
+                </div>
+                <div>
+                    <h2>CCTV Inspector</h2>
+                    <span class="logo-sub">Enterprise Portal</span>
+                </div>
+            </div>
+
+            <nav class="sidebar-nav">
+                <span class="nav-heading">MAIN MODULES</span>
+                <button class="nav-link active" id="navItemUpDown" onclick="switchMainTab('updown')">
+                    <span class="nav-label">Camera Health</span>
+                </button>
+                
+                <button class="nav-link" id="navItemPlayback" onclick="switchMainTab('playback')">
+                    <span class="nav-label">Playback Audit</span>
+                    <span class="nav-badge" id="navPlaybackBadge" style="display:none;">0</span>
+                </button>
+                <button class="nav-link" id="navItemHistory" onclick="switchMainTab('history')">
+                    <span class="nav-label">History</span>
+                </button>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="shield-indicator">
+                    <span class="shield-dot"></span>
+                    <span>Zero-Lockout Safe Mode</span>
+                </div>
+                <div class="notif-toggle-btn notif-status active" id="notifStatusIndicator" role="status" aria-live="polite">
+                    <span id="notifStatusText">Desktop Alerts: ON</span>
+                </div>
+                <button class="notif-toggle-btn hidden" id="notifPermissionBtn" onclick="requestDesktopNotificationPermission()">
+                    Allow browser alerts
+                </button>
+            </div>
+        </aside>
+
+        <!-- ================================================================= -->
+        <!-- MAIN WORKSPACE                                                    -->
+        <!-- ================================================================= -->
+        <div class="main-workspace">
+            
+            <!-- Top Bar -->
+            <header class="top-bar">
+                <div class="breadcrumb">
+                    <span class="crumb-root">Dashboard</span>
+                    <span class="crumb-separator">/</span>
+                    <span class="crumb-current" id="crumbCurrent">Camera Health</span>
+                </div>
+                <div class="top-status">
+                    <span class="status-chip" id="activeUnitChip" style="display:none;">NVR: Connected</span>
+                </div>
+            </header>
+
+            <main class="page-content">
+
+                <!-- Global Loading Indicator -->
+                <div id="globalLoader" class="loader-card hidden">
+                    <div class="spinner"></div>
+                    <span id="loaderMessage">Connecting to NVR safely... Zero-Lockout guaranteed.</span>
+                </div>
+
+                <!-- Global Error Box -->
+                <div id="globalErrorAlert" class="alert-box red hidden">
+                    <span id="globalErrorMessage">An error occurred while connecting.</span>
+                </div>
+
+                <div id="recordingEventAlertBanner" class="alert-box hidden" role="status">
+                    <div class="alert-header">
+                        <div class="alert-title">
+                            <strong id="recordingEventAlertTitle">RECORDING EVENT:</strong>
+                            <span id="recordingEventAlertCount" class="chip-count">0 events</span>
+                        </div>
+                        <button class="alert-close" onclick="dismissRecordingEventBanner()">&times;</button>
+                    </div>
+                    <div id="recordingEventAlertItems" class="stopped-chips-grid"></div>
+                </div>
+
+                <!-- ========================================================= -->
+                <!-- MODULE 1: CAMERA HEALTH (UP & DOWN)                       -->
+                <!-- ========================================================= -->
+                <div id="viewUpDown" class="view-panel active">
+                    
+                    <!-- Login-Card Styled Search Box -->
+                    <div class="portal-card-container">
+                        <div class="card login-style-card">
+                            <div class="card-badge-icon">
+                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M23 7l-7 5 7 5V7z"></path>
+                                    <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
+                                </svg>
+                            </div>
+                            
+                            <h3 class="portal-title">Camera Health</h3>
+                            <p class="portal-subtitle">Enter your NVR IP to inspect live camera streams</p>
+
+                            <div class="portal-form">
+                                <label class="field-label" for="upDownIpInput">IP ADDRESS</label>
+                                <input 
+                                    type="text" 
+                                    id="upDownIpInput" 
+                                    class="portal-input"
+                                    placeholder="Enter IP:" 
+                                    autocomplete="off"
+                                />
+                                
+                                <button class="btn-portal" id="btnCheckUpDown" onclick="submitUpDownScan()">
+                                    Check Cameras
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Collapsible Recovery Banner (Per-Line Camera Breakdown) -->
+                    <div id="recoveredBanner" class="alert-box green hidden">
+                        <div class="alert-header">
+                            <div class="alert-title">
+                                <strong>CAMERAS RESTORED & RECOVERED:</strong>
+                                <span id="recoveredBannerCount" class="chip-count green-chip">0 Cameras</span>
+                            </div>
+                            <button class="alert-close" onclick="dismissRecoveredBanner()">&times;</button>
+                        </div>
+                        <div id="recoveredItemsContainer" class="recovered-list-grid"></div>
+                    </div>
+
+                    <!-- Results Section (Visible only after scan!) -->
+                    <div id="upDownResultsArea" class="results-container hidden">
+                        
+                        <!-- Metric Cards -->
+                        <div class="metrics-grid">
+                            <div class="card metric-card">
+                                <span class="m-label">Total Cameras</span>
+                                <span id="upDownTotal" class="m-num">0</span>
+                                <span class="m-sub">Channels</span>
+                            </div>
+                            <div class="card metric-card">
+                                <span class="m-label">Working (UP)</span>
+                                <span id="upDownOnline" class="m-num green-text">0</span>
+                                <span class="m-sub">Live Stream Active</span>
+                            </div>
+                            <div class="card metric-card">
+                                <span class="m-label">Non-Working (DOWN)</span>
+                                <span id="upDownOffline" class="m-num red-text">0</span>
+                                <span class="m-sub">Signal Dropped</span>
+                            </div>
+                            <div class="card metric-card">
+                                <span class="m-label">Last 48h Recording</span>
+                                <span id="healthGapsFound" class="m-num amber-text">Waiting</span>
+                                <span class="m-sub" id="healthGapsFoundSub">Run a Playback Audit to load recording status</span>
+                            </div>
+                        </div>
+                        <p id="recordingMonitorStatus" class="audit-readonly-note">
+                            Camera Health checks do not start playback audits. Playback runs only when you request it.
+                        </p>
+
+                        <!-- Channels Table Card -->
+                        <div class="card table-card">
+                            <div class="table-toolbar">
+                                <div class="filter-group">
+                                    <button class="btn-filter active" id="fAll" onclick="setUpDownFilter('ALL')">
+                                        All (<span id="fCountAll">0</span>)
+                                    </button>
+                                    <button class="btn-filter red" id="fOffline" onclick="setUpDownFilter('OFFLINE')">
+                                        Offline Only (<span id="fCountOffline">0</span>)
+                                    </button>
+                                    <button class="btn-filter green" id="fOnline" onclick="setUpDownFilter('ONLINE')">
+                                        Online Only (<span id="fCountOnline">0</span>)
+                                    </button>
+                                </div>
+
+                                <div class="table-actions">
+                                    <input type="text" id="upDownSearch" placeholder="Filter by name, IP, channel..." oninput="onUpDownSearch()" />
+                                    <button class="btn-secondary" onclick="copyUpDownReport()">Copy Health Report</button>
+                                </div>
+                            </div>
+
+                            <div class="table-scroll">
+                                <table class="custom-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 80px;">Channel</th>
+                                            <th>Camera Name</th>
+                                            <th>Camera IP</th>
+                                            <th style="width: 140px;">Live Stream</th>
+                                            <th>Diagnostic Reason</th>
+                                            <th style="width: 180px; text-align: center;">Last 48h Recording</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="upDownTbody"></tbody>
+                                </table>
+                            </div>
+
+                            <div id="upDownNoResults" class="empty-state hidden">
+                                <p>No cameras match the current filter.</p>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- ========================================================= -->
+                <!-- MODULE 2: PLAYBACK & GAP AUDIT (RECORDING CONTINUITY)     -->
+                <!-- ========================================================= -->
+                <div id="viewPlayback" class="view-panel hidden">
+                    
+                    <!-- Login-Card Styled Search Box Placed Prominently AT THE TOP! -->
+                    <div class="portal-card-container">
+                        <div class="card login-style-card">
+                            <div class="card-badge-icon">
+                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <circle cx="12" cy="12" r="10"></circle>
+                                    <polyline points="12 6 12 12 16 14"></polyline>
+                                </svg>
+                            </div>
+                            
+                            <h3 class="portal-title">Playback Audit</h3>
+                            <p class="portal-subtitle">Enter an NVR IP or alias to audit its recording history, gaps, and stopped cameras</p>
+
+                            <div class="portal-segmented-tabs">
+                                <button class="portal-seg-btn active" id="winDays2" onclick="setAuditDays(2)">Last 48 Hours</button>
+                                <button class="portal-seg-btn" id="winDays7" onclick="setAuditDays(7)">Last 7 Days</button>
+                                <button class="portal-seg-btn" id="winDays30" onclick="setAuditDays(30)">Last 30 Days</button>
+                            </div>
+
+                            <div style="margin: 12px 0 16px 0; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;">
+                                <span style="font-size: 11px; font-weight: 700; color: #475569; letter-spacing: 0.5px;">MINIMUM REAL GAP:</span>
+                                <button class="portal-seg-btn active" id="mg300" style="padding: 6px 14px; font-size: 12px;" onclick="setMinGapThreshold(300)">Real Outages (&ge; 5m)</button>
+                                <button class="portal-seg-btn" id="mg600" style="padding: 6px 14px; font-size: 12px;" onclick="setMinGapThreshold(600)">&ge; 10 Mins</button>
+                                <button class="portal-seg-btn" id="mg900" style="padding: 6px 14px; font-size: 12px;" onclick="setMinGapThreshold(900)">&ge; 15 Mins</button>
+                                <button class="portal-seg-btn" id="mg120" style="padding: 6px 14px; font-size: 12px;" onclick="setMinGapThreshold(120)">All Gaps (&ge; 2m)</button>
+                            </div>
+
+                            <div class="portal-form">
+                                <label class="field-label" for="playbackIpInput">IP ADDRESS</label>
+                                <input 
+                                    type="text" 
+                                    id="playbackIpInput" 
+                                    class="portal-input"
+                                    placeholder="Enter NVR IP or alias:" 
+                                    autocomplete="off"
+                                />
+
+                                <button class="btn-portal" id="btnRunAudit" onclick="submitPlaybackAudit()">
+                                    Audit Recording Gaps
+                                </button>
+                            </div>
+                            <p class="audit-readonly-note">This audit only reads recording history from the selected NVR. Longer date ranges can take more time; oversized results stop with an error instead of showing an incomplete report.</p>
+                            <p id="playbackRefreshStatus" class="audit-readonly-note">Playback is checked only when you click Audit Recording Gaps or press Enter in this field. Changing filters or tabs will not contact the NVR.</p>
+                        </div>
+                    </div>
+
+                    <!-- Results Section (Visible only after audit!) -->
+                    <div id="playbackResultsArea" class="results-container hidden">
+                        
+                        <!-- Metric Cards -->
+                        <div class="metrics-grid">
+                            <div class="card metric-card">
+                                <span class="m-label">Cameras Audited</span>
+                                <span id="pbTotalAudited" class="m-num">0</span>
+                                <span id="pbUnclassified" class="m-sub">Tracks Analyzed</span>
+                            </div>
+                            <div class="card metric-card">
+                                <span class="m-label">Gap Cameras</span>
+                                <span id="pbGapsFound" class="m-num amber-text">0</span>
+                                <span class="m-sub">Cameras with gaps in the selected audit window</span>
+                            </div>
+                            <div class="card metric-card">
+                                <span class="m-label">No Scheduled Gaps</span>
+                                <span id="pbContinuous" class="m-num green-text">0</span>
+                                <span class="m-sub">No gaps within scheduled continuous recording</span>
+                            </div>
+                            <div class="card metric-card">
+                                <span class="m-label">Stopped / Inactive</span>
+                                <span id="pbStopped" class="m-num red-text">0</span>
+                                <span class="m-sub">Camera Inactive</span>
+                            </div>
+                        </div>
+
+                        <!-- Playback Gap Records Table Card -->
+                        <div id="pbTableCard" class="card table-card">
+                            <div class="table-header-block">
+                                <div>
+                                    <h4 id="pbTableHeading" class="table-headline">All Cameras</h4>
+                                    <p id="pbTableSubheading" class="table-sub-caption">All audited cameras, including any whose recording times could not be verified</p>
+                                </div>
+                            </div>
+
+                            <div class="table-toolbar">
+                                <div class="filter-group">
+                                    <button class="btn-filter active" id="pbFilterAll" onclick="setPlaybackFilter('ALL')">
+                                        All Cameras (<span id="pbCountAll">0</span>)
+                                    </button>
+                                    <button class="btn-filter amber" id="pbFilterGaps" onclick="setPlaybackFilter('GAPS')">
+                                        Gap Cam List (<span id="pbCountGaps">0</span>)
+                                    </button>
+                                    <button class="btn-filter red" id="pbFilterStopped" onclick="setPlaybackFilter('STOPPED')">
+                                        Stopped (<span id="pbCountStopped">0</span>)
+                                    </button>
+                                    <button class="btn-filter blue" id="pbFilterMotion" onclick="setPlaybackFilter('MOTION')">
+                                        Motion Cameras (<span id="pbCountMotion">0</span>)
+                                    </button>
+                                    <button class="btn-filter green" id="pbFilterContinuous" onclick="setPlaybackFilter('CONTINUOUS')">
+                                        No Gaps (<span id="pbCountContinuous">0</span>)
+                                    </button>
+                                </div>
+
+                                <div class="table-actions">
+                                    <input type="text" id="playbackSearch" placeholder="Search camera name, IP, channel..." oninput="onPlaybackSearch()" />
+                                    <button class="btn-secondary" onclick="copyPlaybackGapReport()">Copy Gap Report</button>
+                                </div>
+                            </div>
+
+                            <div class="table-scroll">
+                                <table class="custom-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 90px;">Channel</th>
+                                            <th>Camera Name</th>
+                                            <th>Camera IP</th>
+                                            <th>Recorded Footage</th>
+                                            <th>Recording Available Range</th>
+                                            <th style="min-width: 220px;">Recording Status</th>
+                                            <th style="width: 150px; text-align: center;">Recording Details</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="playbackTbody"></tbody>
+                                </table>
+                            </div>
+
+                            <div id="playbackNoResults" class="empty-state hidden">
+                                <p id="playbackNoResultsText">No cameras match the current filter.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ========================================================= -->
+                <!-- MODULE 3: RECORDING STOP / RESUME HISTORY                -->
+                <!-- ========================================================= -->
+                <div id="viewHistory" class="view-panel hidden">
+                    <div class="card table-card">
+                        <div class="table-header-block">
+                            <div>
+                                <h3 class="table-headline">Recording History</h3>
+                                <p class="table-sub-caption">History shows working/recovered cameras only; Stopped and Motion cameras stay under their respective filters.</p>
+                            </div>
+                            <button class="btn-secondary" onclick="loadRecordingHistory()">Refresh History</button>
+                        </div>
+                        <p id="historyMonitoringStatus" class="audit-readonly-note">
+                            History is stored locally by the backend. Playback audits do not run automatically.
+                        </p>
+                        <p id="historyCountsSummary" class="history-counts-summary">Loading camera updates...</p>
+                        <div class="table-toolbar">
+                            <div class="table-actions">
+                                <label for="historyUnitFilter">Filter by NVR IP:</label>
+                                <select id="historyUnitFilter" onchange="loadRecordingHistory()">
+                                    <option value="">All NVR IPs</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="recordingHistoryList" class="history-unit-list"></div>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <!-- Modal: Camera Recording History & Gaps Breakdown -->
+    <div id="timelineModal" class="modal-overlay hidden">
+        <div class="modal-box modal-box-large">
+            <div class="modal-header">
+                <div>
+                    <h3 id="modalTitle">Camera Recording History & Gaps</h3>
+                    <span id="modalSubtitle" class="modal-sub">Unit | CH-01</span>
+                </div>
+                <button class="modal-close-btn" onclick="closeTimelineModal()">&times;</button>
+            </div>
+
+            <div class="modal-body">
+                <div id="modalLoading" class="loader-card">
+                    <div class="spinner"></div>
+                    <span class="loader-text">Analyzing continuous video segments from NVR...</span>
+                </div>
+
+                <div id="modalData" class="hidden">
+                    <div id="modalStatusBanner" class="alert-box green">
+                        <div>
+                            <strong id="modalStatusTitle">No gaps during scheduled continuous recording</strong>
+                            <p id="modalStatusDesc">All footage saved consecutively with zero dropouts.</p>
+                        </div>
+                    </div>
+
+                    <div class="modal-metrics-grid">
+                        <div class="modal-m-card">
+                            <span class="m-label">Earliest to Latest Footage</span>
+                            <span id="modalRetentionRange" class="m-val" style="font-size: 13.5px;">--</span>
+                        </div>
+                        <div class="modal-m-card">
+                            <span class="m-label">Total Retention</span>
+                            <span id="modalHours" class="m-val">0 hrs</span>
+                        </div>
+                        <div class="modal-m-card">
+                            <span class="m-label">Gaps Detected</span>
+                            <span id="modalGapsCount" class="m-val">0</span>
+                        </div>
+                        <div class="modal-m-card">
+                            <span class="m-label">Live State</span>
+                            <span id="modalRecordingState" class="m-val" style="font-size: 14px;">--</span>
+                        </div>
+                    </div>
+
+                    <!-- Visual Timeline Bar -->
+                    <div class="timeline-visual-box">
+                        <div class="timeline-legend">
+                            <span>Visual Coverage Timeline:</span>
+                            <div class="legend-tags">
+                                <span><span class="dot green"></span> Footage Stored</span>
+                                <span><span class="dot red"></span> Missing Gap</span>
+                            </div>
+                        </div>
+                        <div class="timeline-track" id="modalTimelineTrack"></div>
+                    </div>
+
+                    <!-- Vertical Day-by-Day Gap History Section -->
+                    <div class="modal-history-section">
+                        <div class="history-section-header">
+                            <div>
+                                <h4 class="history-title">Detailed Day-by-Day Gap History</h4>
+                                <p class="history-desc">Chronological recording dropouts grouped vertically per day for easy IT inspection</p>
+                            </div>
+                            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                                <button class="btn-action-small active-pill" id="mPill5m" onclick="filterModalGaps(300)">Real Outages (&ge; 5m)</button>
+                                <button class="btn-action-small" id="mPill10m" onclick="filterModalGaps(600)">&ge; 10m</button>
+                                <button class="btn-action-small" id="mPillAll" onclick="filterModalGaps(0)">All (&ge; 2m)</button>
+                            </div>
+                        </div>
+
+                        <!-- Vertical Day Cards Container -->
+                        <div id="modalDayHistoryContainer" class="day-history-vertical-list"></div>
+
+                        <!-- 100% Continuous Callout -->
+                        <div id="modalContinuousCallout" class="continuous-notice-card hidden">
+                            <div class="continuous-check-circle">✓</div>
+                            <div class="continuous-text-box">
+                                <h4>No gaps during scheduled continuous recording</h4>
+                                <p id="modalContinuousDesc">All footage is recorded without a single drop or missing frame across the entire retention period.</p>
+                            </div>
+                        </div>
+
+                        <!-- Stopped Camera Notice Callout -->
+                        <div id="modalStoppedCallout" class="stopped-notice-card hidden">
+                            <div class="stopped-notice-badge">STOPPED</div>
+                            <div class="stopped-text-box">
+                                <h4>Camera Recording Currently Inactive</h4>
+                                <p id="modalStoppedDesc">Camera has stopped recording and is currently not writing new footage to NVR storage.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn-secondary" onclick="copySingleCameraGapReport()">Copy Gap History</button>
+                <button class="btn-portal" style="width: auto; padding: 10px 24px;" onclick="closeTimelineModal()">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toastNotification" class="toast hidden">Copied to clipboard!</div>
+
+    <script src="js/app.js?v=20261119-history-working-only-v1"></script>
+</body>
+</html>
