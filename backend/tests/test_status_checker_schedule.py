@@ -21,6 +21,7 @@ from services.status_checker import (
     intersect_intervals,
     parse_nvr_clock,
     parse_track_recording_schedules,
+    scan_ip_channels,
 )
 from main import CameraAPIRouter
 
@@ -103,6 +104,42 @@ class RecordingScheduleTests(unittest.TestCase):
 
         self.assertEqual([action["mode"] for action in schedules[13]], ["CMR", "MOTION"])
         self.assertEqual([action["mode"] for action in schedules[14]], ["MOTION"])
+
+    def test_camera_status_scan_accepts_namespace_less_nvr_xml(self):
+        status_xml = """\
+<InputProxyChannelStatusList>
+  <InputProxyChannelStatus>
+    <id>1</id><online>true</online>
+    <sourceInputPortDescriptor><ipAddress>192.168.33.21</ipAddress><proxyProtocol>HIKVISION</proxyProtocol></sourceInputPortDescriptor>
+  </InputProxyChannelStatus>
+  <InputProxyChannelStatus>
+    <id>2</id><online>false</online><chanDetectResult>netUnreachable</chanDetectResult>
+  </InputProxyChannelStatus>
+</InputProxyChannelStatusList>
+"""
+        names_xml = """\
+<InputProxyChannelList>
+  <InputProxyChannel><id>1</id><name>Lobby</name></InputProxyChannel>
+  <InputProxyChannel><id>2</id><name>Warehouse</name></InputProxyChannel>
+</InputProxyChannelList>
+"""
+
+        with patch(
+            "services.status_checker.fetch_isapi_digest",
+            new_callable=AsyncMock,
+            side_effect=[status_xml, names_xml],
+        ):
+            result = asyncio.run(scan_ip_channels("192.168.33.10"))
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(
+            [(channel["name"], channel["status"], channel["ip"]) for channel in result["channels"]],
+            [
+                ("Lobby", "ONLINE", "192.168.33.21"),
+                ("Warehouse", "OFFLINE", "N/A"),
+            ],
+        )
 
     def test_weekly_schedule_expands_and_gap_intersection_excludes_motion_idle_time(self):
         local_timezone = datetime.now().astimezone().tzinfo

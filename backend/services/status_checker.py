@@ -160,9 +160,11 @@ async def scan_ip_channels(query_ip):
     if names_xml and not str(names_xml).startswith("HTTP_"):
         try:
             root_names = ET.fromstring(names_xml)
-            for elem in root_names.findall(".//{http://www.isapi.org/ver20/XMLSchema}InputProxyChannel"):
-                cid_text = elem.findtext("{http://www.isapi.org/ver20/XMLSchema}id")
-                c_name = elem.findtext("{http://www.isapi.org/ver20/XMLSchema}name")
+            for elem in root_names.iter():
+                if _xml_local_name(elem) != "InputProxyChannel":
+                    continue
+                cid_text = _xml_find_text(elem, "id")
+                c_name = _xml_find_text(elem, "name")
                 if cid_text and c_name:
                     name_map[int(cid_text)] = c_name.strip()
         except Exception:
@@ -173,19 +175,32 @@ async def scan_ip_channels(query_ip):
     alerts = []
     try:
         root = ET.fromstring(status_xml)
-        for elem in root.findall(".//{http://www.isapi.org/ver20/XMLSchema}InputProxyChannelStatus"):
-            cid_text = elem.findtext("{http://www.isapi.org/ver20/XMLSchema}id")
+        status_elements = [
+            elem for elem in root.iter()
+            if _xml_local_name(elem) == "InputProxyChannelStatus"
+        ]
+        if not status_elements:
+            return {
+                "error": True,
+                "message": f"No camera channel status entries were returned by {matched_ip} ({unit_info['name']})."
+            }
+
+        for elem in status_elements:
+            cid_text = _xml_find_text(elem, "id")
             if not cid_text:
                 continue
             cid = int(cid_text)
             
-            online_text = elem.findtext("{http://www.isapi.org/ver20/XMLSchema}online")
+            online_text = _xml_find_text(elem, "online")
             is_online = str(online_text).strip().lower() == 'true'
             
-            src = elem.find("{http://www.isapi.org/ver20/XMLSchema}sourceInputPortDescriptor")
-            cam_ip = src.findtext("{http://www.isapi.org/ver20/XMLSchema}ipAddress") if src is not None else ""
-            proto = src.findtext("{http://www.isapi.org/ver20/XMLSchema}proxyProtocol") if src is not None else ""
-            detect = elem.findtext("{http://www.isapi.org/ver20/XMLSchema}chanDetectResult") or ""
+            src = next(
+                (node for node in elem.iter() if _xml_local_name(node) == "sourceInputPortDescriptor"),
+                None
+            )
+            cam_ip = _xml_find_text(src, "ipAddress") if src is not None else ""
+            proto = _xml_find_text(src, "proxyProtocol") if src is not None else ""
+            detect = _xml_find_text(elem, "chanDetectResult") or ""
             
             cam_name = name_map.get(cid, f"Camera {cid}")
             
