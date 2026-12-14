@@ -30,6 +30,45 @@ UNITS_CONFIG = {
         "username": os.getenv("NVR_USERNAME_UNIT_A_2", "admin"),
         "password": os.getenv("NVR_PASSWORD_UNIT_A_2", "")
     },
+    "192.168.16.10": {
+        "name": "Unit-B-1",
+        "group": "Unit-B1",
+        "short_ip": "16.10",
+        "aliases": ["16.10", "192.168.16.10", "unit-b-1", "b1"],
+        "username": os.getenv("NVR_USERNAME_UNIT_B_1", "admin"),
+        "password": os.getenv("NVR_PASSWORD_UNIT_B_1", "")
+    },
+    "192.168.16.11": {
+            "name": "Unit-B-2",
+            "group": "Unit-B2",
+            "short_ip": "16.11",
+            "aliases": ["16.11", "192.168.16.11", "unit-b-2", "b2"],
+            "username": os.getenv("NVR_USERNAME_UNIT_B_2", "admin"),
+            "password": os.getenv("NVR_PASSWORD_UNIT_B_2", "")
+    },
+    "192.168.11.130": {
+                "name": "Unit-B-3",
+                "group": "Unit-B3",
+                "short_ip": "11.130",
+                "aliases": ["11.130", "192.168.11.130", "unit-b-3", "b3"],
+                "username": os.getenv("NVR_USERNAME_UNIT_B_3", "admin"),
+                "password": os.getenv("NVR_PASSWORD_UNIT_B_3", "")
+    },
+    "192.168.11.129": {
+                    "name": "Unit-B-4",
+                    "group": "Unit-B4",
+                    "short_ip": "11.129",
+                    "aliases": ["11.129", "192.168.11.129", "unit-b-4", "b4"],
+                    "username": os.getenv("NVR_USERNAME_UNIT_B_4", "admin"),
+                    "password": os.getenv("NVR_PASSWORD_UNIT_B_4", "")
+    },"192.168.33.10": {
+                        "name": "Unit-I",
+                        "group": "Unit-I",
+                        "short_ip": "33.10",
+                        "aliases": ["33.10", "192.168.33.10", "unit-i", "i"],
+                        "username": os.getenv("NVR_USERNAME_UNIT_I", "admin"),
+                        "password": os.getenv("NVR_PASSWORD_UNIT_I", "")
+        },
 }
 
 SAFETY_SETTINGS = {
