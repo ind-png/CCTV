@@ -7,7 +7,12 @@ import os
 from threading import Thread
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from config import UNITS_CONFIG, SAFETY_SETTINGS
-from services.status_checker import scan_ip_channels, check_channel_playback, bulk_scan_unit_gaps
+from services.status_checker import (
+    scan_ip_channels,
+    check_channel_playback,
+    bulk_scan_unit_gaps,
+    get_nvr_storage,
+)
 from services.history_store import (
     get_latest_recording_status,
     get_recording_history,
@@ -19,7 +24,7 @@ class CameraAPIRouter(SimpleHTTPRequestHandler):
         origin = self.headers.get('Origin')
         return (
             self.client_address[0] in ('127.0.0.1', '::1')
-            and origin in (None, '', 'http://localhost:8000', 'http://127.0.0.1:8000')
+            and origin in (None, '', 'http://localhost:3003', 'http://127.0.0.1:3003')
         )
 
     def end_headers(self):
@@ -114,6 +119,28 @@ class CameraAPIRouter(SimpleHTTPRequestHandler):
                 return
 
             self._send_json(scan_data, status=200)
+            return
+
+        # Read-only NVR storage inventory for the Camera Storage view.
+        if parsed.path == '/api/storage':
+            query = urllib.parse.parse_qs(parsed.query)
+            target_ip = query.get('ip', [None])[0]
+            if not target_ip:
+                self._send_json({"error": "Please provide an NVR IP or configured alias."}, status=400)
+                return
+
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                storage_data = loop.run_until_complete(get_nvr_storage(target_ip))
+            finally:
+                loop.close()
+
+            if isinstance(storage_data, dict) and storage_data.get("error"):
+                self._send_service_error(storage_data, "Failed to retrieve NVR storage")
+                return
+
+            self._send_json(storage_data, status=200)
             return
 
         # API 3: Single Channel Playback Retention & Gaps
@@ -311,8 +338,8 @@ class CameraAPIRouter(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     os.chdir(os.path.dirname(__file__))
-    server = HTTPServer(('0.0.0.0', 8000), CameraAPIRouter)
-    print("Server running at: http://localhost:8000")
+    server = HTTPServer(('0.0.0.0', 3003), CameraAPIRouter)
+    print("Server running at: http://localhost:3003")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

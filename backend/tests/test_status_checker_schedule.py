@@ -20,6 +20,8 @@ from services.status_checker import (
     get_scheduled_recording_intervals,
     intersect_intervals,
     parse_nvr_clock,
+    parse_nvr_storage,
+    parse_streaming_channel_audio,
     parse_track_recording_schedules,
     scan_ip_channels,
 )
@@ -89,14 +91,14 @@ class RecordingScheduleTests(unittest.TestCase):
     def test_recording_history_api_accepts_only_local_app_origins(self):
         handler = object.__new__(CameraAPIRouter)
         handler.client_address = ("127.0.0.1", 12345)
-        handler.headers = {"Origin": "http://localhost:8000"}
+        handler.headers = {"Origin": "http://localhost:3003"}
         self.assertTrue(handler._is_local_app_request())
 
         handler.headers = {"Origin": "https://untrusted.example"}
         self.assertFalse(handler._is_local_app_request())
 
         handler.client_address = ("192.168.19.50", 12345)
-        handler.headers = {"Origin": "http://localhost:8000"}
+        handler.headers = {"Origin": "http://localhost:3003"}
         self.assertFalse(handler._is_local_app_request())
 
     def test_parser_keeps_actions_associated_with_each_camera_track(self):
@@ -115,31 +117,153 @@ class RecordingScheduleTests(unittest.TestCase):
   <InputProxyChannelStatus>
     <id>2</id><online>false</online><chanDetectResult>netUnreachable</chanDetectResult>
   </InputProxyChannelStatus>
+  <InputProxyChannelStatus>
+    <id>3</id><online>true</online>
+  </InputProxyChannelStatus>
+  <InputProxyChannelStatus>
+    <id>4</id><online>true</online>
+  </InputProxyChannelStatus>
+  <InputProxyChannelStatus>
+    <id>5</id><online>true</online>
+  </InputProxyChannelStatus>
 </InputProxyChannelStatusList>
 """
         names_xml = """\
 <InputProxyChannelList>
-  <InputProxyChannel><id>1</id><name>Lobby</name></InputProxyChannel>
-  <InputProxyChannel><id>2</id><name>Warehouse</name></InputProxyChannel>
+  <InputProxyChannel><id>1</id><name>Lobby</name><audioInputEnabled>true</audioInputEnabled></InputProxyChannel>
+  <InputProxyChannel><id>2</id><name>Warehouse</name><Audio><enabled>false</enabled></Audio></InputProxyChannel>
+  <InputProxyChannel><id>3</id><name>Office</name></InputProxyChannel>
+  <InputProxyChannel><id>4</id><name>Loading Bay</name></InputProxyChannel>
+  <InputProxyChannel><id>5</id><name>Unknown Audio</name></InputProxyChannel>
 </InputProxyChannelList>
+"""
+        streaming_xml = """\
+<StreamingChannelList>
+  <StreamingChannel><id>101</id><Video><videoInputChannelID>1</videoInputChannelID></Video><Audio><enabled>true</enabled></Audio></StreamingChannel>
+  <StreamingChannel><id>201</id><Video><videoInputChannelID>2</videoInputChannelID></Video><Audio><enabled>false</enabled></Audio></StreamingChannel>
+  <StreamingChannel><id>301</id><Video><videoInputChannelID>3</videoInputChannelID></Video></StreamingChannel>
+  <StreamingChannel><id>401</id><Video><videoInputChannelID>4</videoInputChannelID></Video><Audio /></StreamingChannel>
+</StreamingChannelList>
 """
 
         with patch(
             "services.status_checker.fetch_isapi_digest",
             new_callable=AsyncMock,
-            side_effect=[status_xml, names_xml],
+            side_effect=[status_xml, names_xml, streaming_xml],
         ):
             result = asyncio.run(scan_ip_channels("192.168.33.10"))
 
         self.assertTrue(result["success"])
-        self.assertEqual(result["total"], 2)
+        self.assertEqual(result["total"], 5)
         self.assertEqual(
             [(channel["name"], channel["status"], channel["ip"]) for channel in result["channels"]],
             [
                 ("Lobby", "ONLINE", "192.168.33.21"),
                 ("Warehouse", "OFFLINE", "N/A"),
+                ("Office", "ONLINE", "N/A"),
+                ("Loading Bay", "ONLINE", "N/A"),
+                ("Unknown Audio", "ONLINE", "N/A"),
             ],
         )
+        self.assertEqual(
+            [channel["audio_status"] for channel in result["channels"]],
+            ["ENABLED", "DISABLED", "DISABLED", "UNKNOWN", "UNKNOWN"],
+        )
+        self.assertEqual(
+            result["channels"][0]["audio_status_source"],
+            "NVR_CONFIGURATION",
+        )
+        self.assertEqual(result["channels"][4]["audio_status_source"], "UNVERIFIED")
+
+    def test_audio_override_marks_video_only_camera_without_changing_neighbor(self):
+        status_xml = """\
+<InputProxyChannelStatusList>
+  <InputProxyChannelStatus><id>5</id><online>true</online></InputProxyChannelStatus>
+  <InputProxyChannelStatus><id>6</id><online>true</online></InputProxyChannelStatus>
+</InputProxyChannelStatusList>
+"""
+        names_xml = """\
+<InputProxyChannelList>
+  <InputProxyChannel><id>5</id><name>S-20 area</name></InputProxyChannel>
+  <InputProxyChannel><id>6</id><name>Camera 6</name></InputProxyChannel>
+</InputProxyChannelList>
+"""
+        streaming_xml = """\
+<StreamingChannelList>
+  <StreamingChannel><id>501</id><Video><videoInputChannelID>5</videoInputChannelID></Video><Audio><enabled>true</enabled></Audio></StreamingChannel>
+  <StreamingChannel><id>601</id><Video><videoInputChannelID>6</videoInputChannelID></Video><Audio><enabled>true</enabled></Audio></StreamingChannel>
+</StreamingChannelList>
+"""
+
+        with patch(
+            "services.status_checker.fetch_isapi_digest",
+            new_callable=AsyncMock,
+            side_effect=[status_xml, names_xml, streaming_xml],
+        ):
+            result = asyncio.run(scan_ip_channels("192.168.10.200"))
+
+        audio_by_channel = {
+            channel["channel_id"]: (
+                channel["audio_status"],
+                channel["audio_status_source"],
+            )
+            for channel in result["channels"]
+        }
+        self.assertEqual(
+            audio_by_channel,
+            {
+                5: ("DISABLED", "USER_CONFIRMED"),
+                6: ("ENABLED", "NVR_CONFIGURATION"),
+            },
+        )
+
+    def test_nvr_storage_parser_reads_disk_capacity_and_free_space(self):
+        disks = parse_nvr_storage("""\
+<storage>
+  <hddList>
+    <hdd>
+      <id>1</id><hddName>Disk 1</hddName><status>ok</status>
+      <capacity>2048000</capacity><freeSpace>512000</freeSpace>
+    </hdd>
+    <hdd>
+      <id>2</id><status>abnormal</status>
+      <capacity>1024000</capacity><freeSpace>1024000</freeSpace>
+    </hdd>
+  </hddList>
+</storage>
+""")
+
+        self.assertEqual(len(disks), 2)
+        self.assertEqual(disks[0]["name"], "Disk 1")
+        self.assertEqual(disks[0]["status"], "ok")
+        self.assertEqual(disks[0]["used_mb"], 1536000)
+        self.assertEqual(disks[1]["free_mb"], 1024000)
+
+    def test_streaming_audio_parser_rejects_empty_nvr_response(self):
+        with self.assertRaisesRegex(ValueError, "any streaming channels"):
+            parse_streaming_channel_audio("<StreamingChannelList />")
+
+    def test_storage_api_returns_read_only_nvr_disk_inventory(self):
+        handler = object.__new__(CameraAPIRouter)
+        handler.path = "/api/storage?ip=19.10"
+        handler._send_json = Mock()
+        storage_data = {
+            "success": True,
+            "ip": "192.168.19.10",
+            "disks": [],
+            "total_capacity_mb": 0,
+            "total_used_mb": 0,
+            "total_free_mb": 0,
+        }
+
+        with patch(
+            "main.get_nvr_storage",
+            new=AsyncMock(return_value=storage_data),
+        ) as get_storage:
+            handler.do_GET()
+
+        get_storage.assert_awaited_once_with("19.10")
+        handler._send_json.assert_called_once_with(storage_data, status=200)
 
     def test_weekly_schedule_expands_and_gap_intersection_excludes_motion_idle_time(self):
         local_timezone = datetime.now().astimezone().tzinfo
@@ -423,11 +547,14 @@ class RecordingScheduleTests(unittest.TestCase):
             patch(
                 "services.status_checker.scan_ip_channels",
                 new=AsyncMock(return_value={
+                    "audio_status_warning": "Audio stream settings are unavailable.",
                     "channels": [{
                         "channel_id": 27,
                         "name": "Camera 27",
                         "ip": "192.168.19.19",
                         "status": "OFFLINE",
+                        "audio_status": "ENABLED",
+                        "audio_status_source": "NVR_CONFIGURATION",
                     }]
                 }),
             ),
@@ -458,10 +585,19 @@ class RecordingScheduleTests(unittest.TestCase):
         self.assertEqual(result["scanned_count"], 1)
         self.assertEqual(result["gaps_list"], [])
         self.assertEqual(
+            result["audio_status_warning"],
+            "Audio stream settings are unavailable.",
+        )
+        self.assertEqual(
             [camera["channel_id"] for camera in result["stopped_list"]],
             [27],
         )
         self.assertEqual(result["stopped_list"][0]["gaps_count"], 0)
+        self.assertEqual(result["stopped_list"][0]["audio_status"], "ENABLED")
+        self.assertEqual(
+            result["stopped_list"][0]["audio_status_source"],
+            "NVR_CONFIGURATION",
+        )
 
     def test_bulk_audit_marks_nvr_auth_failure_as_bad_gateway(self):
         auth_error = (
@@ -526,7 +662,7 @@ class RecordingScheduleTests(unittest.TestCase):
             "/api/recording-monitor?ip=192.168.19.10&days=7&min_gap=900"
         )
         handler.client_address = ("127.0.0.1", 12345)
-        handler.headers = {"Origin": "http://localhost:8000"}
+        handler.headers = {"Origin": "http://localhost:3003"}
         handler._send_json = Mock()
         audit_result = {
             "unit_ip": "192.168.19.10",

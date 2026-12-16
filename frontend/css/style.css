@@ -3080,3 +3080,18 @@ body {
         align-items: stretch;
     }
 }
+
+.storage-progress {
+    width: 110px;
+    height: 10px;
+    margin-right: 8px;
+    accent-color: #2563eb;
+    vertical-align: middle;
+}
+
+.storage-progress + span {
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}

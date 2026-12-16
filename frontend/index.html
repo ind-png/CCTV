@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/style.css?v=20261119-dark-sidebar-v1">
+    <link rel="stylesheet" href="css/style.css?v=20261216-audio-storage-v1">
 </head>
 <body>
 
@@ -39,6 +39,9 @@
                 <button class="nav-link" id="navItemPlayback" onclick="switchMainTab('playback')">
                     <span class="nav-label">Playback Audit</span>
                     <span class="nav-badge" id="navPlaybackBadge" style="display:none;">0</span>
+                </button>
+                <button class="nav-link" id="navItemStorage" onclick="switchMainTab('storage')">
+                    <span class="nav-label">Camera Storage</span>
                 </button>
             </nav>
 
@@ -323,6 +326,9 @@
                                     <button class="btn-filter green" id="pbFilterContinuous" onclick="setPlaybackFilter('CONTINUOUS')">
                                         No Gaps (<span id="pbCountContinuous">0</span>)
                                     </button>
+                                    <button class="btn-filter blue" id="pbFilterAudio" onclick="setPlaybackFilter('AUDIO')">
+                                        Audio / Mic (<span id="pbCountAudio">0</span>)
+                                    </button>
                                 </div>
 
                                 <div class="table-actions">
@@ -331,6 +337,8 @@
                                 </div>
                             </div>
 
+                            <p id="pbAudioStatusWarning" class="audit-readonly-note hidden" role="status"></p>
+
                             <div class="table-scroll">
                                 <table class="custom-table">
                                     <thead>
@@ -338,6 +346,7 @@
                                             <th style="width: 90px;">Channel</th>
                                             <th>Camera Name</th>
                                             <th>Camera IP</th>
+                                            <th style="width: 130px;">Audio / Mic</th>
                                             <th>Recorded Footage</th>
                                             <th>Recording Available Range</th>
                                             <th style="min-width: 220px;">Recording Status</th>
@@ -356,7 +365,74 @@
                 </div>
 
                 <!-- ========================================================= -->
-                <!-- MODULE 3: RECORDING STOP / RESUME HISTORY                -->
+                <!-- MODULE 3: NVR STORAGE                                    -->
+                <!-- ========================================================= -->
+                <div id="viewStorage" class="view-panel hidden">
+                    <div class="portal-card-container">
+                        <div class="card login-style-card">
+                            <div class="card-badge-icon">
+                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                                    <path d="M7 8h10M7 12h10M7 16h4"></path>
+                                </svg>
+                            </div>
+                            <h3 class="portal-title">Camera Storage</h3>
+                            <p class="portal-subtitle">View disk health and capacity for a configured NVR</p>
+                            <div class="portal-form">
+                                <label class="field-label" for="storageIpInput">NVR IP ADDRESS</label>
+                                <input type="text" id="storageIpInput" class="portal-input" placeholder="Enter NVR IP or alias:" autocomplete="off" />
+                                <button class="btn-portal" id="btnCheckStorage" onclick="submitStorageCheck()">Check Storage</button>
+                            </div>
+                            <p class="audit-readonly-note">Storage is read directly from the selected NVR. This check is read-only and runs only when requested.</p>
+                        </div>
+                    </div>
+                    <div id="storageResultsArea" class="results-container hidden">
+                        <div class="metrics-grid">
+                            <div class="card metric-card">
+                                <span class="m-label">Total Capacity</span>
+                                <span id="storageTotalCapacity" class="m-num">--</span>
+                                <span class="m-sub" id="storageUnitName">NVR storage</span>
+                            </div>
+                            <div class="card metric-card">
+                                <span class="m-label">Used</span>
+                                <span id="storageTotalUsed" class="m-num amber-text">--</span>
+                                <span class="m-sub">Across reported disks</span>
+                            </div>
+                            <div class="card metric-card">
+                                <span class="m-label">Available</span>
+                                <span id="storageTotalFree" class="m-num green-text">--</span>
+                                <span class="m-sub">Free disk space</span>
+                            </div>
+                        </div>
+                        <div class="card table-card">
+                            <div class="table-header-block">
+                                <div>
+                                    <h4 id="storageUnitHeading" class="table-headline">NVR Disks</h4>
+                                    <p class="table-sub-caption">Disk health and current space reported by the NVR</p>
+                                </div>
+                            </div>
+                            <div class="table-scroll">
+                                <table class="custom-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Disk</th>
+                                            <th>Status</th>
+                                            <th>Capacity</th>
+                                            <th>Used</th>
+                                            <th>Available</th>
+                                            <th>Usage</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="storageTbody"></tbody>
+                                </table>
+                            </div>
+                            <div id="storageNoResults" class="empty-state hidden"><p>No storage disks were reported by this NVR.</p></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ========================================================= -->
+                <!-- MODULE 4: RECORDING STOP / RESUME HISTORY                -->
                 <!-- ========================================================= -->
                 <div id="viewHistory" class="view-panel hidden">
                     <div class="card table-card">
@@ -490,6 +566,6 @@
     <!-- Toast Notification -->
     <div id="toastNotification" class="toast hidden">Copied to clipboard!</div>
 
-    <script src="js/app.js?v=20261119-history-working-only-v1"></script>
+    <script src="js/app.js?v=20261216-audio-storage-v1"></script>
 </body>
 </html>

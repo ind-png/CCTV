@@ -112,9 +112,7 @@ async def fetch_isapi_digest(ip, endpoint, username, password, data=None, method
 async def scan_ip_channels(query_ip):
     """
     Inspects all channels of the target NVR unit.
-    GUARANTEES ZERO-LOCKOUT:
-      - Uses 1 single bulk HTTP GET request to retrieve all channel statuses.
-      - Uses 1 single bulk HTTP GET request to retrieve camera names.
+    Uses read-only bulk ISAPI requests; it never retries failed authentication.
     """
     matched_ip, unit_info = resolve_nvr_unit(query_ip)
 
@@ -151,6 +149,7 @@ async def scan_ip_channels(query_ip):
 
     # 2. Single Bulk Query for Channel Names
     name_map = {}
+    audio_map = {}
     names_xml = await fetch_isapi_digest(
         matched_ip, 
         "/ISAPI/ContentMgmt/InputProxy/channels", 
@@ -165,14 +164,37 @@ async def scan_ip_channels(query_ip):
                     continue
                 cid_text = _xml_find_text(elem, "id")
                 c_name = _xml_find_text(elem, "name")
-                if cid_text and c_name:
-                    name_map[int(cid_text)] = c_name.strip()
+                if cid_text:
+                    channel_id = int(cid_text)
+                    if c_name:
+                        name_map[channel_id] = c_name.strip()
+                    audio_map[channel_id] = _channel_audio_enabled(elem)
         except Exception:
             pass
 
-    # 3. Parse Channel Status XML
+    stream_audio_map = None
+    audio_status_warning = None
+    stream_audio_xml = await fetch_isapi_digest(
+        matched_ip,
+        "/ISAPI/Streaming/channels",
+        username,
+        password
+    )
+    if stream_audio_xml and not str(stream_audio_xml).startswith("HTTP_"):
+        try:
+            stream_audio_map = parse_streaming_channel_audio(stream_audio_xml)
+        except (ET.ParseError, ValueError) as exc:
+            audio_status_warning = f"Could not read NVR audio stream settings: {exc}"
+    else:
+        audio_status_warning = (
+            "The NVR did not provide audio stream settings. Audio status is unavailable; "
+            "the playback audit itself can still run."
+        )
+
+    # 4. Parse Channel Status XML
     results = []
     alerts = []
+    audio_overrides = unit_info.get("audio_presence_overrides", {})
     try:
         root = ET.fromstring(status_xml)
         status_elements = [
@@ -203,6 +225,17 @@ async def scan_ip_channels(query_ip):
             detect = _xml_find_text(elem, "chanDetectResult") or ""
             
             cam_name = name_map.get(cid, f"Camera {cid}")
+            audio_enabled = (
+                stream_audio_map.get(cid)
+                if stream_audio_map is not None
+                else _channel_audio_enabled(elem)
+            )
+            if audio_enabled is None:
+                audio_enabled = audio_map.get(cid)
+            audio_status_source = "NVR_CONFIGURATION" if audio_enabled is not None else "UNVERIFIED"
+            if cid in audio_overrides:
+                audio_enabled = audio_overrides[cid]
+                audio_status_source = "USER_CONFIRMED"
             
             # Meaningful human-readable diagnostics for IT team
             if is_online:
@@ -245,6 +278,12 @@ async def scan_ip_channels(query_ip):
                 "protocol": proto or "ONVIF/HIK",
                 "status": "ONLINE" if is_online else "OFFLINE",
                 "recording_state": rec_status,
+                "audio_status": (
+                    "ENABLED" if audio_enabled is True
+                    else "DISABLED" if audio_enabled is False
+                    else "UNKNOWN"
+                ),
+                "audio_status_source": audio_status_source,
                 "latency": "Active" if is_online else "No Signal",
                 "diagnostic": diag
             })
@@ -269,7 +308,173 @@ async def scan_ip_channels(query_ip):
         "offline": offline_count,
         "alerts_count": len(alerts),
         "alerts": alerts,
+        "audio_status_warning": audio_status_warning,
         "channels": results
+    }
+
+
+def _channel_audio_enabled(element):
+    audio_values = []
+    for node in element.iter():
+        name = _xml_local_name(node).lower()
+        if name in ("audioinputenabled", "audioenabled", "audioinputenable"):
+            value = (node.text or "").strip().lower()
+            if value in ("true", "false"):
+                audio_values.append(value == "true")
+        elif name == "audio":
+            enabled = next(
+                (child for child in node.iter() if _xml_local_name(child).lower() == "enabled"),
+                None
+            )
+            value = (enabled.text or "").strip().lower() if enabled is not None else ""
+            if value in ("true", "false"):
+                audio_values.append(value == "true")
+
+    if not audio_values:
+        return None
+    return any(audio_values)
+
+
+def parse_streaming_channel_audio(xml_text):
+    root = ET.fromstring(xml_text)
+    stream_channels = [
+        node for node in root.iter()
+        if _xml_local_name(node).lower() == "streamingchannel"
+    ]
+    if not stream_channels:
+        raise ValueError("NVR response did not contain any streaming channels.")
+
+    states_by_channel = {}
+    for stream in stream_channels:
+        channel_id_text = _xml_find_text(stream, "videoInputChannelID")
+        if channel_id_text:
+            try:
+                channel_id = int(channel_id_text)
+            except ValueError:
+                continue
+        else:
+            stream_id_text = _xml_find_text(stream, "id")
+            try:
+                stream_id = int(stream_id_text)
+            except (TypeError, ValueError):
+                continue
+            channel_id = stream_id // 100 if stream_id >= 100 else stream_id
+
+        if channel_id < 1:
+            continue
+
+        audio_enabled = _channel_audio_enabled(stream)
+        if audio_enabled is None and not any(
+            _xml_local_name(node).lower() == "audio" for node in stream.iter()
+        ):
+            audio_enabled = False
+        states_by_channel.setdefault(channel_id, []).append(audio_enabled)
+
+    if not states_by_channel:
+        raise ValueError("NVR streaming channels did not include camera channel IDs.")
+
+    return {
+        channel_id: (
+            True if any(state is True for state in states)
+            else False if states and all(state is False for state in states)
+            else None
+        )
+        for channel_id, states in states_by_channel.items()
+    }
+
+
+def parse_nvr_storage(xml_text):
+    root = ET.fromstring(xml_text)
+    disks = []
+    disk_names = {"hdd", "disk", "storageunit", "storage"}
+
+    for node in root.iter():
+        if _xml_local_name(node).lower() not in disk_names:
+            continue
+        fields = {
+            _xml_local_name(child).lower(): (child.text or "").strip()
+            for child in node
+        }
+        capacity_text = fields.get("capacity")
+        free_text = fields.get("freespace")
+        if not capacity_text or not free_text:
+            continue
+
+        try:
+            capacity_mb = float(capacity_text)
+            free_mb = float(free_text)
+        except ValueError:
+            continue
+        if capacity_mb < 0 or free_mb < 0:
+            continue
+
+        disk_id = fields.get("id") or str(len(disks) + 1)
+        status = (
+            fields.get("status")
+            or fields.get("hddstatus")
+            or fields.get("workstatus")
+            or "Unknown"
+        )
+        disks.append({
+            "id": disk_id,
+            "name": fields.get("hddname") or fields.get("name") or f"Disk {disk_id}",
+            "status": status,
+            "capacity_mb": capacity_mb,
+            "free_mb": min(free_mb, capacity_mb),
+            "used_mb": max(0, capacity_mb - free_mb),
+        })
+
+    if not disks:
+        raise ValueError("NVR storage response did not contain readable disk capacity and free-space values.")
+    return disks
+
+
+async def get_nvr_storage(query_ip):
+    matched_ip, unit_info = resolve_nvr_unit(query_ip)
+    if not matched_ip:
+        return {
+            "error": True,
+            "message": f"NVR '{query_ip}' is not recognized. Enter a configured NVR IP or alias."
+        }
+
+    response = await fetch_isapi_digest(
+        matched_ip,
+        "/ISAPI/ContentMgmt/Storage",
+        unit_info["username"],
+        unit_info["password"]
+    )
+    if response == "HTTP_401":
+        return _playback_audit_error(
+            f"Authentication failed (401 Unauthorized) for {matched_ip} "
+            f"({unit_info['name']}). Check the unit's credentials and permissions. "
+            "Stopped immediately to protect the NVR from lockout."
+        )
+    if not response or str(response).startswith("HTTP_"):
+        return {
+            "error": True,
+            "message": f"Could not retrieve storage information from {matched_ip} ({unit_info['name']}). "
+            f"Device response: {response or 'Connection Timeout'}",
+            "_http_status": 502,
+        }
+
+    try:
+        disks = parse_nvr_storage(response)
+    except (ET.ParseError, ValueError) as exc:
+        return {
+            "error": True,
+            "message": f"Could not read storage information from {matched_ip} ({unit_info['name']}): {exc}",
+            "_http_status": 502,
+        }
+
+    return {
+        "success": True,
+        "ip": matched_ip,
+        "short_ip": unit_info.get("short_ip", matched_ip),
+        "name": unit_info.get("name", "NVR Unit"),
+        "disks": disks,
+        "total_capacity_mb": sum(disk["capacity_mb"] for disk in disks),
+        "total_used_mb": sum(disk["used_mb"] for disk in disks),
+        "total_free_mb": sum(disk["free_mb"] for disk in disks),
     }
 
 
@@ -1148,7 +1353,8 @@ async def bulk_scan_unit_gaps(query_ip, days=2, min_gap_seconds=GAP_DETECTION_TH
             "continuous_list": [],
             "stopped_list": [],
             "time_issue_list": [],
-            "time_issue_count": 0
+            "time_issue_count": 0,
+            "audio_status_warning": status_data.get("audio_status_warning")
         }
 
     device_timezone, window_end, clock_error = await fetch_nvr_clock(
@@ -1291,6 +1497,8 @@ async def bulk_scan_unit_gaps(query_ip, days=2, min_gap_seconds=GAP_DETECTION_TH
                     "MOTION_SCHEDULE" if is_motion_only else
                     "STOPPED"
                 ),
+                "audio_status": ch_info.get("audio_status", "UNKNOWN"),
+                "audio_status_source": ch_info.get("audio_status_source", "UNVERIFIED"),
                 "recording_schedule_mode": schedule_mode,
                 "retention_earliest": "No Footage",
                 "retention_latest": "No Footage",
@@ -1388,6 +1596,8 @@ async def bulk_scan_unit_gaps(query_ip, days=2, min_gap_seconds=GAP_DETECTION_TH
             "name": ch_info.get("name", f"Camera {cid}"),
             "ip": ch_info.get("ip", "N/A"),
             "online_status": "ONLINE" if is_cam_online else "OFFLINE",
+            "audio_status": ch_info.get("audio_status", "UNKNOWN"),
+            "audio_status_source": ch_info.get("audio_status_source", "UNVERIFIED"),
             "recording_state": (
                 "TIME_UNCERTAIN" if is_cam_online and not schedule_known else
                 "MOTION_SCHEDULE" if is_cam_online and is_motion_only else
@@ -1458,5 +1668,6 @@ async def bulk_scan_unit_gaps(query_ip, days=2, min_gap_seconds=GAP_DETECTION_TH
         "gaps_list": gaps_detected_list,
         "continuous_list": continuous_list,
         "stopped_list": stopped_list,
-        "time_issue_list": time_issue_list
+        "time_issue_list": time_issue_list,
+        "audio_status_warning": status_data.get("audio_status_warning")
     }

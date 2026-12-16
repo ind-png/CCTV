@@ -28,7 +28,11 @@ UNITS_CONFIG = {
         "short_ip": "10.200",
         "aliases": ["10.200", "192.168.10.200", "unit-a-2", "a2"],
         "username": os.getenv("NVR_USERNAME_UNIT_A_2", "admin"),
-        "password": os.getenv("NVR_PASSWORD_UNIT_A_2", "")
+        "password": os.getenv("NVR_PASSWORD_UNIT_A_2", ""),
+        # Camera 5 is user-confirmed video-only; the NVR audio flag was unreliable.
+        "audio_presence_overrides": {
+            5: False
+        }
     },
     "192.168.16.10": {
         "name": "Unit-B-1",

@@ -3,7 +3,7 @@
 
 let activeUnitIp = '';
 let activePlaybackUnitIp = '';
-let activeMainTab = 'updown'; // 'updown', 'playback', or 'history'
+let activeMainTab = 'updown'; // 'updown', 'playback', 'storage', or 'history'
 let auditDays = 2;
 
 // Cached State
@@ -54,6 +54,13 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    const storageInput = document.getElementById('storageIpInput');
+    if (storageInput) {
+        storageInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') submitStorageCheck();
+        });
+    }
+
 });
 
 // =========================================================================
@@ -69,19 +76,23 @@ function switchMainTab(tab) {
     const btnUpDown = document.getElementById('navItemUpDown');
     const btnPlayback = document.getElementById('navItemPlayback');
     const btnHistory = document.getElementById('navItemHistory');
+    const btnStorage = document.getElementById('navItemStorage');
 
     if (btnUpDown) btnUpDown.classList.toggle('active', tab === 'updown');
     if (btnPlayback) btnPlayback.classList.toggle('active', tab === 'playback');
     if (btnHistory) btnHistory.classList.toggle('active', tab === 'history');
+    if (btnStorage) btnStorage.classList.toggle('active', tab === 'storage');
 
     // Toggle view containers
     const viewUpDown = document.getElementById('viewUpDown');
     const viewPlayback = document.getElementById('viewPlayback');
     const viewHistory = document.getElementById('viewHistory');
+    const viewStorage = document.getElementById('viewStorage');
 
     if (viewUpDown) viewUpDown.classList.toggle('hidden', tab !== 'updown');
     if (viewPlayback) viewPlayback.classList.toggle('hidden', tab !== 'playback');
     if (viewHistory) viewHistory.classList.toggle('hidden', tab !== 'history');
+    if (viewStorage) viewStorage.classList.toggle('hidden', tab !== 'storage');
 
     // Update breadcrumb
     const crumb = document.getElementById('crumbCurrent');
@@ -90,10 +101,117 @@ function switchMainTab(tab) {
             ? 'Camera Health (Up/Down)'
             : tab === 'playback'
                 ? 'Playback & Gap Audit'
-                : 'Recording History';
+                : tab === 'storage'
+                    ? 'Camera Storage'
+                    : 'Recording History';
     }
 
     if (tab === 'history') loadRecordingHistory();
+}
+
+async function submitStorageCheck() {
+    const input = document.getElementById('storageIpInput');
+    const targetIp = input ? input.value.trim() : '';
+    if (!targetIp) {
+        showGlobalError('Enter an NVR IP or configured alias in Camera Storage.');
+        return;
+    }
+
+    const loader = document.getElementById('globalLoader');
+    const loaderMsg = document.getElementById('loaderMessage');
+    const checkButton = document.getElementById('btnCheckStorage');
+    document.getElementById('globalErrorAlert')?.classList.add('hidden');
+    loaderMsg.innerText = `Reading NVR storage from ${targetIp}...`;
+    loader.classList.remove('hidden');
+    if (checkButton) checkButton.disabled = true;
+
+    try {
+        const response = await fetch(`/api/storage?ip=${encodeURIComponent(targetIp)}`);
+        const data = await response.json();
+        if (!response.ok || data.error) {
+            throw new Error(data.error || 'Failed to retrieve NVR storage.');
+        }
+        renderStorageResults(data);
+    } catch (error) {
+        showGlobalError(error.message);
+        console.error('NVR storage check error:', error);
+    } finally {
+        loader.classList.add('hidden');
+        if (checkButton) checkButton.disabled = false;
+    }
+}
+
+function formatStorageSize(megabytes) {
+    const value = Number(megabytes);
+    if (!Number.isFinite(value) || value < 0) return 'Unavailable';
+    return `${(value / 1024).toLocaleString(undefined, { maximumFractionDigits: 2 })} GB`;
+}
+
+function renderStorageResults(data) {
+    const disks = data.disks || [];
+    document.getElementById('storageTotalCapacity').innerText = formatStorageSize(data.total_capacity_mb);
+    document.getElementById('storageTotalUsed').innerText = formatStorageSize(data.total_used_mb);
+    document.getElementById('storageTotalFree').innerText = formatStorageSize(data.total_free_mb);
+    document.getElementById('storageUnitName').innerText = data.name || 'NVR storage';
+    document.getElementById('storageUnitHeading').innerText = `${data.name || 'NVR Unit'} (${data.ip || ''}) — NVR Disks`;
+
+    const tbody = document.getElementById('storageTbody');
+    tbody.replaceChildren();
+    disks.forEach(disk => {
+        const row = document.createElement('tr');
+        const capacity = Number(disk.capacity_mb);
+        const used = Number(disk.used_mb);
+        const usage = capacity > 0 && Number.isFinite(used)
+            ? Math.min(100, Math.max(0, (used / capacity) * 100))
+            : 0;
+        const diskStatus = String(disk.status || 'Unknown');
+        const normalizedStatus = diskStatus.toLowerCase();
+        const statusClass = ['ok', 'normal', 'healthy', 'online'].includes(normalizedStatus)
+            ? 'badge-green'
+            : ['error', 'abnormal', 'failed', 'offline'].includes(normalizedStatus)
+                ? 'badge-red'
+                : 'badge-amber';
+        const statusBadge = document.createElement('span');
+        statusBadge.className = `badge ${statusClass}`;
+        statusBadge.innerText = diskStatus;
+
+        const values = [
+            disk.name || `Disk ${disk.id}`,
+            null,
+            formatStorageSize(disk.capacity_mb),
+            formatStorageSize(disk.used_mb),
+            formatStorageSize(disk.free_mb),
+        ];
+        values.forEach((value, index) => {
+            const cell = document.createElement('td');
+            if (index === 1) {
+                cell.appendChild(statusBadge);
+            } else {
+                cell.innerText = value;
+                if (index === 0) {
+                    const strong = document.createElement('strong');
+                    strong.innerText = value;
+                    cell.replaceChildren(strong);
+                }
+            }
+            row.appendChild(cell);
+        });
+
+        const usageCell = document.createElement('td');
+        const progress = document.createElement('progress');
+        progress.className = 'storage-progress';
+        progress.max = 100;
+        progress.value = usage;
+        progress.setAttribute('aria-label', `${usage.toFixed(1)}% used`);
+        const usageLabel = document.createElement('span');
+        usageLabel.innerText = `${usage.toFixed(1)}%`;
+        usageCell.append(progress, usageLabel);
+        row.appendChild(usageCell);
+        tbody.appendChild(row);
+    });
+
+    document.getElementById('storageNoResults').classList.toggle('hidden', disks.length > 0);
+    document.getElementById('storageResultsArea').classList.remove('hidden');
 }
 
 // =========================================================================
@@ -462,6 +580,11 @@ function getPlaybackCameraItems(data) {
 
 function updatePlaybackResultSummary(data) {
     document.getElementById('pbTotalAudited').innerText = data.scanned_count || 0;
+    const audioStatusWarning = document.getElementById('pbAudioStatusWarning');
+    if (audioStatusWarning) {
+        audioStatusWarning.innerText = data.audio_status_warning || '';
+        audioStatusWarning.classList.toggle('hidden', !data.audio_status_warning);
+    }
     const auditedCameras = getPlaybackCameraItems(data);
     const timeIssueList = auditedCameras.filter(
         camera => camera.playbackCategory === 'UNVERIFIED'
@@ -490,6 +613,7 @@ function updatePlaybackResultSummary(data) {
     const motionCount = auditedCameras.filter(
         camera => camera.playbackCategory === 'MOTION'
     ).length;
+    const audioCount = auditedCameras.length;
     document.getElementById('pbContinuous').innerText = noGapCount;
     document.getElementById('pbStopped').innerText = stoppedCount;
     document.getElementById('pbCountAll').innerText = data.scanned_count || 0;
@@ -497,6 +621,7 @@ function updatePlaybackResultSummary(data) {
     document.getElementById('pbCountContinuous').innerText = noGapCount;
     document.getElementById('pbCountStopped').innerText = stoppedCount;
     document.getElementById('pbCountMotion').innerText = motionCount;
+    document.getElementById('pbCountAudio').innerText = audioCount;
 
     updateHealthGapSummary(data);
     const issueCount = gapCameraCount + stoppedCount;
@@ -900,12 +1025,13 @@ function setPlaybackFilter(filter) {
         STOPPED: ['Stopped / Inactive Cameras', 'Cameras with no recent footage or reported offline status'],
         MOTION: ['Motion Cameras', 'Cameras configured for motion-triggered recording; idle time is not a continuous-recording gap'],
         CONTINUOUS: ['No-Gap Cameras', 'No missing footage was found during scheduled continuous-recording periods'],
+        AUDIO: ['Audio / Mic', 'Camera audio/microphone status: Yes or No'],
     };
     const [heading, subheading] = filterDescriptions[filter] || filterDescriptions.ALL;
     if (tableHeading) tableHeading.innerText = heading;
     if (tableSubheading) tableSubheading.innerText = subheading;
 
-    ['pbFilterAll', 'pbFilterGaps', 'pbFilterContinuous', 'pbFilterStopped', 'pbFilterMotion'].forEach(id => {
+    ['pbFilterAll', 'pbFilterGaps', 'pbFilterContinuous', 'pbFilterStopped', 'pbFilterMotion', 'pbFilterAudio'].forEach(id => {
         const btn = document.getElementById(id);
         if (btn) btn.classList.remove('active');
     });
@@ -924,6 +1050,9 @@ function setPlaybackFilter(filter) {
         if (b) b.classList.add('active');
     } else if (filter === 'MOTION') {
         const b = document.getElementById('pbFilterMotion');
+        if (b) b.classList.add('active');
+    } else if (filter === 'AUDIO') {
+        const b = document.getElementById('pbFilterAudio');
         if (b) b.classList.add('active');
     }
 
@@ -964,7 +1093,9 @@ function renderPlaybackTable() {
             const mReason = (item.reason || '').toLowerCase().includes(searchVal);
             const mTimeWarning = (item.time_warning || '').toLowerCase().includes(searchVal);
             const mMotion = isMotionSchedule && 'motion'.includes(searchVal);
-            return mName || mCh || mIp || mReason || mTimeWarning || mMotion;
+            const mAudio = (item.audio_status === 'ENABLED' ? 'yes' : 'no')
+                .includes(searchVal);
+            return mName || mCh || mIp || mReason || mTimeWarning || mMotion || mAudio;
         }
         return true;
     });
@@ -1011,6 +1142,14 @@ function renderPlaybackTable() {
         ipValue.className = item.ip && item.ip !== 'N/A' ? 'ip-value' : 'muted-value';
         ipValue.innerText = item.ip || 'N/A';
         ipCell.appendChild(ipValue);
+
+        const audioCell = document.createElement('td');
+        const audioStatus = item.audio_status || 'UNKNOWN';
+        const hasAudio = audioStatus === 'ENABLED';
+        const audioBadge = document.createElement('span');
+        audioBadge.className = `badge ${hasAudio ? 'badge-green' : 'badge-red'}`;
+        audioBadge.innerText = hasAudio ? 'Yes' : 'No';
+        audioCell.appendChild(audioBadge);
 
         const footageCell = document.createElement('td');
         const totalHours = Number(item.total_hours);
@@ -1108,7 +1247,7 @@ function renderPlaybackTable() {
         });
         actionCell.appendChild(timelineButton);
 
-        row.append(channelCell, nameCell, ipCell, footageCell, rangeCell, statusCell, actionCell);
+        row.append(channelCell, nameCell, ipCell, audioCell, footageCell, rangeCell, statusCell, actionCell);
         rows.appendChild(row);
     });
     tbody.replaceChildren(rows);
