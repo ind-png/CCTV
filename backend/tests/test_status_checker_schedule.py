@@ -1,4 +1,6 @@
 import asyncio
+import io
+import json
 import unittest
 import os
 import sys
@@ -88,7 +90,7 @@ class RecordingScheduleTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(script_path))
         self.assertEqual(os.path.basename(script_path), "app.js")
 
-    def test_recording_history_api_accepts_only_local_app_origins(self):
+    def test_recording_history_api_accepts_local_and_allowlisted_lan_origins(self):
         handler = object.__new__(CameraAPIRouter)
         handler.client_address = ("127.0.0.1", 12345)
         handler.headers = {"Origin": "http://localhost:3003"}
@@ -100,6 +102,107 @@ class RecordingScheduleTests(unittest.TestCase):
         handler.client_address = ("192.168.19.50", 12345)
         handler.headers = {"Origin": "http://localhost:3003"}
         self.assertFalse(handler._is_local_app_request())
+
+        handler.client_address = ("192.168.11.50", 12345)
+        handler.headers = {"Origin": "http://192.168.11.210:3003"}
+        with patch(
+            "main.APP_ALLOWED_ORIGINS",
+            {"http://192.168.11.210:3003"},
+        ):
+            self.assertTrue(handler._is_local_app_request())
+
+    def test_login_creates_an_http_only_session_for_valid_credentials(self):
+        body = json.dumps({
+            "username": "Indsphinx",
+            "password": "test-password",
+        }).encode("utf-8")
+        handler = object.__new__(CameraAPIRouter)
+        handler.path = "/api/auth/login"
+        handler.client_address = ("192.168.11.50", 12345)
+        handler.headers = {
+            "Origin": "http://192.168.11.210:3003",
+            "Content-Length": str(len(body)),
+        }
+        handler.rfile = io.BytesIO(body)
+        handler.wfile = io.BytesIO()
+        handler.send_response = Mock()
+        handler.send_header = Mock()
+        handler.end_headers = Mock()
+
+        with (
+            patch("main.APP_LOGIN_USERNAME", "Indsphinx"),
+            patch("main.APP_LOGIN_PASSWORD", "test-password"),
+            patch("main.APP_COOKIE_SECURE", False),
+            patch(
+                "main.APP_ALLOWED_ORIGINS",
+                {"http://192.168.11.210:3003"},
+            ),
+            patch.dict("main.AUTH_SESSIONS", {}, clear=True),
+        ):
+            handler.do_POST()
+
+            cookie_header = next(
+                call.args[1]
+                for call in handler.send_header.call_args_list
+                if call.args[0] == "Set-Cookie"
+            )
+            token = cookie_header.split("=", 1)[1].split(";", 1)[0]
+            handler.headers["Cookie"] = f"camera_inspector_session={token}"
+            self.assertTrue(handler._is_authenticated())
+            self.assertIn("HttpOnly", cookie_header)
+            self.assertIn("SameSite=Strict", cookie_header)
+
+        handler.send_response.assert_called_once_with(200)
+
+    def test_dashboard_api_rejects_an_unauthenticated_lan_client(self):
+        handler = object.__new__(CameraAPIRouter)
+        handler.path = "/api/units"
+        handler.client_address = ("192.168.11.50", 12345)
+        handler.headers = {"Origin": "http://192.168.11.210:3003"}
+        handler._send_json = Mock()
+
+        with patch.dict("main.AUTH_SESSIONS", {}, clear=True):
+            handler.do_GET()
+
+        handler._send_json.assert_called_once_with(
+            {"error": "Please log in to continue."},
+            status=401,
+        )
+
+    def test_login_rejects_invalid_credentials_without_creating_a_session(self):
+        body = json.dumps({
+            "username": "Indsphinx",
+            "password": "incorrect",
+        }).encode("utf-8")
+        handler = object.__new__(CameraAPIRouter)
+        handler.path = "/api/auth/login"
+        handler.client_address = ("192.168.11.50", 12345)
+        handler.headers = {
+            "Origin": "http://192.168.11.210:3003",
+            "Content-Length": str(len(body)),
+        }
+        handler.rfile = io.BytesIO(body)
+        handler.wfile = io.BytesIO()
+        handler.send_response = Mock()
+        handler.send_header = Mock()
+        handler.end_headers = Mock()
+
+        with (
+            patch("main.APP_LOGIN_USERNAME", "Indsphinx"),
+            patch("main.APP_LOGIN_PASSWORD", "test-password"),
+            patch(
+                "main.APP_ALLOWED_ORIGINS",
+                {"http://192.168.11.210:3003"},
+            ),
+            patch.dict("main.AUTH_SESSIONS", {}, clear=True),
+        ):
+            handler.do_POST()
+
+        handler.send_response.assert_called_once_with(401)
+        self.assertFalse(any(
+            call.args[0] == "Set-Cookie"
+            for call in handler.send_header.call_args_list
+        ))
 
     def test_parser_keeps_actions_associated_with_each_camera_track(self):
         schedules = parse_track_recording_schedules(TRACKS_XML)
@@ -246,6 +349,10 @@ class RecordingScheduleTests(unittest.TestCase):
     def test_storage_api_returns_read_only_nvr_disk_inventory(self):
         handler = object.__new__(CameraAPIRouter)
         handler.path = "/api/storage?ip=19.10"
+        handler.client_address = ("127.0.0.1", 12345)
+        handler.headers = {
+            "Cookie": "camera_inspector_session=storage-test-session"
+        }
         handler._send_json = Mock()
         storage_data = {
             "success": True,
@@ -256,10 +363,13 @@ class RecordingScheduleTests(unittest.TestCase):
             "total_free_mb": 0,
         }
 
-        with patch(
-            "main.get_nvr_storage",
-            new=AsyncMock(return_value=storage_data),
-        ) as get_storage:
+        with (
+            patch.dict("main.AUTH_SESSIONS", {"storage-test-session": 9999999999}),
+            patch(
+                "main.get_nvr_storage",
+                new=AsyncMock(return_value=storage_data),
+            ) as get_storage,
+        ):
             handler.do_GET()
 
         get_storage.assert_awaited_once_with("19.10")
@@ -662,7 +772,10 @@ class RecordingScheduleTests(unittest.TestCase):
             "/api/recording-monitor?ip=192.168.19.10&days=7&min_gap=900"
         )
         handler.client_address = ("127.0.0.1", 12345)
-        handler.headers = {"Origin": "http://localhost:3003"}
+        handler.headers = {
+            "Origin": "http://localhost:3003",
+            "Cookie": "camera_inspector_session=monitor-test-session",
+        }
         handler._send_json = Mock()
         audit_result = {
             "unit_ip": "192.168.19.10",
@@ -671,6 +784,7 @@ class RecordingScheduleTests(unittest.TestCase):
         }
 
         with (
+            patch.dict("main.AUTH_SESSIONS", {"monitor-test-session": 9999999999}),
             patch(
                 "main.bulk_scan_unit_gaps",
                 new=AsyncMock(return_value=audit_result),

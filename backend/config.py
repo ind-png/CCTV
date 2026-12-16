@@ -4,6 +4,21 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+APP_LOGIN_USERNAME = os.getenv("APP_LOGIN_USERNAME", "")
+APP_LOGIN_PASSWORD = os.getenv("APP_LOGIN_PASSWORD", "")
+APP_ALLOWED_ORIGINS = {
+    "http://localhost:3003",
+    "http://127.0.0.1:3003",
+}
+APP_ALLOWED_ORIGINS.update(
+    origin.strip().rstrip("/")
+    for origin in os.getenv("APP_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+)
+APP_COOKIE_SECURE = os.getenv("APP_COOKIE_SECURE", "false").strip().lower() in {
+    "1", "true", "yes"
+}
+
 # Dictionary mapping for all NVR units in company
 UNITS_CONFIG = {
     "192.168.19.10": {

@@ -1,12 +1,24 @@
 # backend/main.py
 import asyncio
+import hmac
+import ipaddress
 import json
+import secrets
 import sqlite3
+import time
 import urllib.parse
 import os
+from http.cookies import CookieError, SimpleCookie
 from threading import Thread
 from http.server import HTTPServer, SimpleHTTPRequestHandler
-from config import UNITS_CONFIG, SAFETY_SETTINGS
+from config import (
+    APP_ALLOWED_ORIGINS,
+    APP_COOKIE_SECURE,
+    APP_LOGIN_PASSWORD,
+    APP_LOGIN_USERNAME,
+    UNITS_CONFIG,
+    SAFETY_SETTINGS,
+)
 from services.status_checker import (
     scan_ip_channels,
     check_channel_playback,
@@ -19,12 +31,138 @@ from services.history_store import (
     record_monitor_snapshot,
 )
 
+SESSION_COOKIE_NAME = "camera_inspector_session"
+SESSION_MAX_AGE_SECONDS = 8 * 60 * 60
+AUTH_SESSIONS = {}
+
+
 class CameraAPIRouter(SimpleHTTPRequestHandler):
+    def _is_allowed_client(self):
+        try:
+            client_ip = ipaddress.ip_address(self.client_address[0])
+        except (AttributeError, ValueError):
+            return False
+        if isinstance(client_ip, ipaddress.IPv6Address) and client_ip.ipv4_mapped:
+            client_ip = client_ip.ipv4_mapped
+        return client_ip.is_loopback or client_ip.is_private
+
     def _is_local_app_request(self):
         origin = self.headers.get('Origin')
-        return (
-            self.client_address[0] in ('127.0.0.1', '::1')
-            and origin in (None, '', 'http://localhost:3003', 'http://127.0.0.1:3003')
+        try:
+            client_ip = ipaddress.ip_address(self.client_address[0])
+        except (AttributeError, ValueError):
+            return False
+        if isinstance(client_ip, ipaddress.IPv6Address) and client_ip.ipv4_mapped:
+            client_ip = client_ip.ipv4_mapped
+        if not origin:
+            return client_ip.is_loopback or client_ip.is_private
+        allowed_origin = origin.rstrip("/") in APP_ALLOWED_ORIGINS
+        if client_ip.is_loopback:
+            return allowed_origin
+        return client_ip.is_private and allowed_origin and origin not in {
+            "http://localhost:3003",
+            "http://127.0.0.1:3003",
+        }
+
+    def _get_session_token(self):
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return None
+        morsel = cookie.get(SESSION_COOKIE_NAME)
+        return morsel.value if morsel else None
+
+    def _is_authenticated(self):
+        token = self._get_session_token()
+        if not token:
+            return False
+        expires_at = AUTH_SESSIONS.get(token)
+        if expires_at is None:
+            return False
+        if expires_at <= time.time():
+            AUTH_SESSIONS.pop(token, None)
+            return False
+        return True
+
+    def _redirect(self, location):
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def _read_json_body(self):
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return None, "Invalid request length."
+        if content_length < 1 or content_length > 8192:
+            return None, "Invalid request body."
+        try:
+            payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None, "Invalid JSON request body."
+        if not isinstance(payload, dict):
+            return None, "Invalid request body."
+        return payload, None
+
+    def _handle_login(self):
+        if not APP_LOGIN_USERNAME or not APP_LOGIN_PASSWORD:
+            self._send_json(
+                {"error": "Login is not configured on this server."},
+                status=503,
+            )
+            return
+
+        payload, error = self._read_json_body()
+        if error:
+            self._send_json({"error": error}, status=400)
+            return
+
+        username = payload.get("username")
+        password = payload.get("password")
+        if not isinstance(username, str) or not isinstance(password, str):
+            self._send_json({"error": "Invalid username or password."}, status=401)
+            return
+
+        username_matches = hmac.compare_digest(
+            username.encode("utf-8"),
+            APP_LOGIN_USERNAME.encode("utf-8"),
+        )
+        password_matches = hmac.compare_digest(
+            password.encode("utf-8"),
+            APP_LOGIN_PASSWORD.encode("utf-8"),
+        )
+        if not (username_matches and password_matches):
+            self._send_json({"error": "Invalid username or password."}, status=401)
+            return
+
+        token = secrets.token_urlsafe(32)
+        AUTH_SESSIONS[token] = time.time() + SESSION_MAX_AGE_SECONDS
+        cookie = (
+            f"{SESSION_COOKIE_NAME}={token}; Path=/; HttpOnly; "
+            f"SameSite=Strict; Max-Age={SESSION_MAX_AGE_SECONDS}"
+        )
+        if APP_COOKIE_SECURE:
+            cookie += "; Secure"
+        self._send_json(
+            {"authenticated": True},
+            extra_headers={"Set-Cookie": cookie},
+        )
+
+    def _handle_logout(self):
+        token = self._get_session_token()
+        if token:
+            AUTH_SESSIONS.pop(token, None)
+        cookie = (
+            f"{SESSION_COOKIE_NAME}=; Path=/; HttpOnly; "
+            "SameSite=Strict; Max-Age=0"
+        )
+        if APP_COOKIE_SECURE:
+            cookie += "; Secure"
+        self._send_json(
+            {"authenticated": False},
+            extra_headers={"Set-Cookie": cookie},
         )
 
     def end_headers(self):
@@ -37,6 +175,8 @@ class CameraAPIRouter(SimpleHTTPRequestHandler):
     def translate_path(self, path):
         # Serve static HTML/CSS/JS files from the frontend folder
         request_path = urllib.parse.urlparse(path).path
+        if request_path == "/login":
+            request_path = "/login.html"
         if not request_path.startswith('/api'):
             frontend_dir = os.path.join(os.path.dirname(__file__), '../frontend')
             rel_path = request_path.lstrip('/')
@@ -46,11 +186,39 @@ class CameraAPIRouter(SimpleHTTPRequestHandler):
         return super().translate_path(path)
 
     def do_GET(self):
+        if not self._is_allowed_client():
+            self._send_json({"error": "This app is available on the company network only."}, status=403)
+            return
+
         parsed = urllib.parse.urlparse(self.path)
 
         if parsed.path == '/favicon.ico':
             self.send_response(204)
             self.end_headers()
+            return
+
+        if parsed.path == "/api/auth/session":
+            self._send_json({"authenticated": self._is_authenticated()})
+            return
+
+        public_login_paths = {
+            "/login",
+            "/login.html",
+            "/css/login.css",
+            "/js/login.js",
+        }
+        if parsed.path in public_login_paths:
+            if parsed.path in ("/login", "/login.html") and self._is_authenticated():
+                self._redirect("/")
+                return
+            super().do_GET()
+            return
+
+        if not self._is_authenticated():
+            if parsed.path.startswith("/api/"):
+                self._send_json({"error": "Please log in to continue."}, status=401)
+            else:
+                self._redirect("/login")
             return
         
         # API 1: List Available NVR Units for UI Dropdown and Group List
@@ -255,10 +423,40 @@ class CameraAPIRouter(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
+        if not self._is_allowed_client():
+            self._send_json({"error": "This app is available on the company network only."}, status=403)
+            return
+
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/auth/login":
+            if not self._is_local_app_request():
+                self._send_json({"error": "Login request origin is not allowed."}, status=403)
+                return
+            self._handle_login()
+            return
+
+        if parsed.path == "/api/auth/logout":
+            if not self._is_local_app_request():
+                self._send_json({"error": "Logout request origin is not allowed."}, status=403)
+                return
+            self._handle_logout()
+            return
+
+        if parsed.path == '/api/shutdown':
+            if self.client_address[0] not in ('127.0.0.1', '::1'):
+                self._send_json({"error": "Shutdown is only allowed from this computer."}, status=403)
+                return
+            self._send_json({"message": "Backend is shutting down."}, status=202)
+            Thread(target=self.server.shutdown, daemon=True).start()
+            return
+
+        if not self._is_authenticated():
+            self._send_json({"error": "Please log in to continue."}, status=401)
+            return
+
         if parsed.path == '/api/recording-monitor':
             if not self._is_local_app_request():
-                self._send_json({"error": "Recording monitoring is only available from this computer."}, status=403)
+                self._send_json({"error": "Recording monitoring request origin is not allowed."}, status=403)
                 return
 
             query = urllib.parse.parse_qs(parsed.query)
@@ -309,23 +507,18 @@ class CameraAPIRouter(SimpleHTTPRequestHandler):
             self._send_json(bulk_data, status=200)
             return
 
-        if parsed.path != '/api/shutdown':
-            self.send_error(404, "Not Found")
-            return
+        self.send_error(404, "Not Found")
 
-        if self.client_address[0] not in ('127.0.0.1', '::1'):
-            self._send_json({"error": "Shutdown is only allowed from this computer."}, status=403)
-            return
-
-        self._send_json({"message": "Backend is shutting down."}, status=202)
-        Thread(target=self.server.shutdown, daemon=True).start()
-
-    def _send_json(self, data, status=200):
-        """Helper to send uniform JSON responses with CORS headers"""
+    def _send_json(self, data, status=200, extra_headers=None):
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
-        self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
+        origin = self.headers.get("Origin")
+        if origin and origin.rstrip("/") in APP_ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(json.dumps(data, ensure_ascii=False).encode('utf-8'))
 
