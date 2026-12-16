@@ -63,6 +63,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
 });
 
+async function logoutFromDashboard() {
+    const button = document.querySelector('.logout-button');
+    if (button) button.disabled = true;
+    try {
+        const response = await fetch('/api/auth/logout', { method: 'POST' });
+        if (!response.ok) {
+            const result = await response.json();
+            throw new Error(result.error || 'Could not sign out.');
+        }
+        window.location.replace('/login');
+    } catch (error) {
+        if (button) button.disabled = false;
+        showGlobalError(error.message);
+    }
+}
+
 // =========================================================================
 // Main Navigation Tab Switching (Vertical Sidebar)
 // =========================================================================
