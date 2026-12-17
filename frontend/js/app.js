@@ -38,6 +38,7 @@ let audioCtx = null;
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
     updateDesktopNotificationStatus();
+    loadNvrShortcuts();
 
     // Wire Enter key listeners for smooth typing experience
     const upDownInput = document.getElementById('upDownIpInput');
@@ -62,6 +63,64 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
 });
+
+async function loadNvrShortcuts() {
+    const containers = document.querySelectorAll('.nvr-shortcut-list');
+    if (!containers.length) return;
+
+    try {
+        const response = await fetch('/api/units');
+        const contentType = response.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+            const detail = response.ok
+                ? 'The NVR list returned an unexpected response.'
+                : `Could not load NVR units (HTTP ${response.status}).`;
+            throw new Error(detail);
+        }
+        const data = await response.json();
+        if (!response.ok || !Array.isArray(data.units) || !data.units.length) {
+            throw new Error(data.error || 'Could not load configured NVR units.');
+        }
+
+        containers.forEach(container => {
+            const links = data.units.map(unit => {
+                const ip = typeof unit.full_ip === 'string' ? unit.full_ip : '';
+                const octets = ip.split('.');
+                if (
+                    octets.length !== 4
+                    || octets.some(octet => !/^\d{1,3}$/.test(octet) || Number(octet) > 255)
+                ) {
+                    throw new Error('The server returned an invalid NVR IP address.');
+                }
+
+                const link = document.createElement('a');
+                link.className = 'nvr-shortcut';
+                link.href = `http://${ip}`;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.setAttribute(
+                    'aria-label',
+                    `Open ${unit.name || 'NVR Unit'} (${unit.short_ip || ip}) login page`
+                );
+
+                const name = document.createElement('span');
+                name.className = 'nvr-shortcut-name';
+                name.textContent = unit.name || 'NVR Unit';
+
+                const address = document.createElement('span');
+                address.className = 'nvr-shortcut-ip';
+                address.textContent = unit.short_ip || ip;
+
+                link.append(name, address);
+                return link;
+            });
+            container.replaceChildren(...links);
+        });
+    } catch (error) {
+        console.error('NVR login shortcuts error:', error);
+        showGlobalError(error.message || 'Could not load NVR login shortcuts.');
+    }
+}
 
 async function logoutFromDashboard() {
     const button = document.querySelector('.logout-button');

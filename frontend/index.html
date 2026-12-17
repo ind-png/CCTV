@@ -105,10 +105,15 @@
                 <!-- MODULE 1: CAMERA HEALTH (UP & DOWN)                       -->
                 <!-- ========================================================= -->
                 <div id="viewUpDown" class="view-panel active">
+
+                    <nav class="nvr-shortcut-bar" aria-label="NVR login shortcuts">
+                        <span class="nvr-shortcut-label">OPEN NVR LOGIN</span>
+                        <div class="nvr-shortcut-list" id="healthNvrShortcuts"></div>
+                    </nav>
                     
                     <!-- Login-Card Styled Search Box -->
-                    <div class="portal-card-container">
-                        <div class="card login-style-card">
+                    <div class="portal-card-container module-launcher-container">
+                        <div class="card login-style-card module-launcher-card">
                             <div class="card-badge-icon">
                                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M23 7l-7 5 7 5V7z"></path>
@@ -116,10 +121,12 @@
                                 </svg>
                             </div>
                             
-                            <h3 class="portal-title">Camera Health</h3>
-                            <p class="portal-subtitle">Enter your NVR IP to inspect live camera streams</p>
+                            <div class="module-launcher-heading">
+                                <h3 class="portal-title">Camera Health</h3>
+                                <p class="portal-subtitle">Enter your NVR IP to inspect live camera streams</p>
+                            </div>
 
-                            <div class="portal-form">
+                            <div class="portal-form module-launcher-form">
                                 <label class="field-label" for="upDownIpInput">IP ADDRESS</label>
                                 <input 
                                     type="text" 
@@ -227,10 +234,15 @@
                 <!-- MODULE 2: PLAYBACK & GAP AUDIT (RECORDING CONTINUITY)     -->
                 <!-- ========================================================= -->
                 <div id="viewPlayback" class="view-panel hidden">
+
+                    <nav class="nvr-shortcut-bar" aria-label="NVR login shortcuts">
+                        <span class="nvr-shortcut-label">OPEN NVR LOGIN</span>
+                        <div class="nvr-shortcut-list" id="playbackNvrShortcuts"></div>
+                    </nav>
                     
                     <!-- Login-Card Styled Search Box Placed Prominently AT THE TOP! -->
-                    <div class="portal-card-container">
-                        <div class="card login-style-card">
+                    <div class="portal-card-container module-launcher-container">
+                        <div class="card login-style-card module-launcher-card">
                             <div class="card-badge-icon">
                                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                                     <circle cx="12" cy="12" r="10"></circle>
@@ -238,24 +250,12 @@
                                 </svg>
                             </div>
                             
-                            <h3 class="portal-title">Playback Audit</h3>
-                            <p class="portal-subtitle">Enter an NVR IP or alias to audit its recording history, gaps, and stopped cameras</p>
-
-                            <div class="portal-segmented-tabs">
-                                <button class="portal-seg-btn active" id="winDays2" onclick="setAuditDays(2)">Last 48 Hours</button>
-                                <button class="portal-seg-btn" id="winDays7" onclick="setAuditDays(7)">Last 7 Days</button>
-                                <button class="portal-seg-btn" id="winDays30" onclick="setAuditDays(30)">Last 30 Days</button>
+                            <div class="module-launcher-heading">
+                                <h3 class="portal-title">Playback Audit</h3>
+                                <p class="portal-subtitle">Enter an NVR IP or alias to audit its recording history, gaps, and stopped cameras</p>
                             </div>
 
-                            <div style="margin: 12px 0 16px 0; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;">
-                                <span style="font-size: 11px; font-weight: 700; color: #475569; letter-spacing: 0.5px;">MINIMUM REAL GAP:</span>
-                                <button class="portal-seg-btn active" id="mg300" style="padding: 6px 14px; font-size: 12px;" onclick="setMinGapThreshold(300)">Real Outages (&ge; 5m)</button>
-                                <button class="portal-seg-btn" id="mg600" style="padding: 6px 14px; font-size: 12px;" onclick="setMinGapThreshold(600)">&ge; 10 Mins</button>
-                                <button class="portal-seg-btn" id="mg900" style="padding: 6px 14px; font-size: 12px;" onclick="setMinGapThreshold(900)">&ge; 15 Mins</button>
-                                <button class="portal-seg-btn" id="mg120" style="padding: 6px 14px; font-size: 12px;" onclick="setMinGapThreshold(120)">All Gaps (&ge; 2m)</button>
-                            </div>
-
-                            <div class="portal-form">
+                            <div class="portal-form module-launcher-form">
                                 <label class="field-label" for="playbackIpInput">IP ADDRESS</label>
                                 <input 
                                     type="text" 
@@ -269,8 +269,26 @@
                                     Audit Recording Gaps
                                 </button>
                             </div>
-                            <p class="audit-readonly-note">This audit only reads recording history from the selected NVR. Longer date ranges can take more time; oversized results stop with an error instead of showing an incomplete report.</p>
-                            <p id="playbackRefreshStatus" class="audit-readonly-note">Playback is checked only when you click Audit Recording Gaps or press Enter in this field. Changing filters or tabs will not contact the NVR.</p>
+                            <details class="playback-options">
+                                <summary>More audit options</summary>
+                                <div class="module-audit-filters">
+                                    <div class="portal-segmented-tabs">
+                                        <button class="portal-seg-btn active" id="winDays2" onclick="setAuditDays(2)">Last 48 Hours</button>
+                                        <button class="portal-seg-btn" id="winDays7" onclick="setAuditDays(7)">Last 7 Days</button>
+                                        <button class="portal-seg-btn" id="winDays30" onclick="setAuditDays(30)">Last 30 Days</button>
+                                    </div>
+
+                                    <div class="module-gap-thresholds">
+                                        <span>MINIMUM REAL GAP:</span>
+                                        <button class="portal-seg-btn active" id="mg300" onclick="setMinGapThreshold(300)">Real Outages (&ge; 5m)</button>
+                                        <button class="portal-seg-btn" id="mg600" onclick="setMinGapThreshold(600)">&ge; 10 Mins</button>
+                                        <button class="portal-seg-btn" id="mg900" onclick="setMinGapThreshold(900)">&ge; 15 Mins</button>
+                                        <button class="portal-seg-btn" id="mg120" onclick="setMinGapThreshold(120)">All Gaps (&ge; 2m)</button>
+                                    </div>
+                                </div>
+                                <p class="audit-readonly-note">This audit only reads recording history from the selected NVR. Longer date ranges can take more time; oversized results stop with an error instead of showing an incomplete report.</p>
+                                <p id="playbackRefreshStatus" class="audit-readonly-note">Playback is checked only when you click Audit Recording Gaps or press Enter in this field. Changing filters or tabs will not contact the NVR.</p>
+                            </details>
                         </div>
                     </div>
 
