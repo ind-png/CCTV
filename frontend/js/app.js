@@ -3,13 +3,18 @@
 
 let activeUnitIp = '';
 let activePlaybackUnitIp = '';
-let activeMainTab = 'updown'; // 'updown', 'playback', 'storage', or 'history'
+let activeMainTab = 'overview'; // 'overview', 'updown', 'playback', 'storage', or 'history'
 let auditDays = 2;
 
 // Cached State
 let cachedUpDownData = null;
 let cachedPlaybackData = null;
 let cachedHealthPlaybackData = null;
+let cachedNvrOverview = null;
+let selectedOverviewUnitIp = '';
+let activeOverviewStatusFilter = 'ALL';
+let previousOverviewCameraStatuses = null;
+let nvrOverviewRequestInProgress = false;
 let previousOfflineSet = new Set();
 let playbackAuditInProgress = false;
 
@@ -39,6 +44,7 @@ let audioCtx = null;
 document.addEventListener('DOMContentLoaded', () => {
     updateDesktopNotificationStatus();
     loadNvrShortcuts();
+    loadNvrOverview();
 
     // Wire Enter key listeners for smooth typing experience
     const upDownInput = document.getElementById('upDownIpInput');
@@ -148,22 +154,26 @@ function switchMainTab(tab) {
     }
 
     // Toggle vertical sidebar button styles
+    const btnOverview = document.getElementById('navItemOverview');
     const btnUpDown = document.getElementById('navItemUpDown');
     const btnPlayback = document.getElementById('navItemPlayback');
     const btnHistory = document.getElementById('navItemHistory');
     const btnStorage = document.getElementById('navItemStorage');
 
+    if (btnOverview) btnOverview.classList.toggle('active', tab === 'overview');
     if (btnUpDown) btnUpDown.classList.toggle('active', tab === 'updown');
     if (btnPlayback) btnPlayback.classList.toggle('active', tab === 'playback');
     if (btnHistory) btnHistory.classList.toggle('active', tab === 'history');
     if (btnStorage) btnStorage.classList.toggle('active', tab === 'storage');
 
     // Toggle view containers
+    const viewOverview = document.getElementById('viewOverview');
     const viewUpDown = document.getElementById('viewUpDown');
     const viewPlayback = document.getElementById('viewPlayback');
     const viewHistory = document.getElementById('viewHistory');
     const viewStorage = document.getElementById('viewStorage');
 
+    if (viewOverview) viewOverview.classList.toggle('hidden', tab !== 'overview');
     if (viewUpDown) viewUpDown.classList.toggle('hidden', tab !== 'updown');
     if (viewPlayback) viewPlayback.classList.toggle('hidden', tab !== 'playback');
     if (viewHistory) viewHistory.classList.toggle('hidden', tab !== 'history');
@@ -172,16 +182,218 @@ function switchMainTab(tab) {
     // Update breadcrumb
     const crumb = document.getElementById('crumbCurrent');
     if (crumb) {
-        crumb.innerText = tab === 'updown'
-            ? 'Camera Health (Up/Down)'
-            : tab === 'playback'
-                ? 'Playback & Gap Audit'
-                : tab === 'storage'
-                    ? 'Camera Storage'
-                    : 'Recording History';
+        crumb.innerText = tab === 'overview'
+            ? 'NVR Overview'
+            : tab === 'updown'
+                ? 'Camera Health (Up/Down)'
+                : tab === 'playback'
+                    ? 'Playback & Gap Audit'
+                    : tab === 'storage'
+                        ? 'Camera Storage'
+                        : 'Recording History';
     }
 
     if (tab === 'history') loadRecordingHistory();
+}
+
+async function loadNvrOverview() {
+    if (nvrOverviewRequestInProgress) return;
+    nvrOverviewRequestInProgress = true;
+    const button = document.getElementById('btnRefreshOverview');
+    const updatedAt = document.getElementById('overviewUpdatedAt');
+    document.getElementById('globalErrorAlert')?.classList.add('hidden');
+    if (button) button.disabled = true;
+    if (updatedAt) updatedAt.innerText = 'Checking configured NVRs...';
+
+    try {
+        const response = await fetch('/api/nvr-overview');
+        const data = await response.json();
+        if (!response.ok || data.error) {
+            throw new Error(data.error || 'Could not load NVR status.');
+        }
+
+        notifyOverviewStatusChanges(data.units || []);
+        cachedNvrOverview = data;
+        if (!data.units?.some(unit => unit.ip === selectedOverviewUnitIp)) {
+            selectedOverviewUnitIp = '';
+        }
+        renderNvrOverview();
+        if (updatedAt) {
+            updatedAt.innerText = `Last checked ${new Date().toLocaleTimeString()}`;
+        }
+    } catch (error) {
+        if (updatedAt) updatedAt.innerText = 'NVR status check failed.';
+        showGlobalError(error.message);
+        console.error('NVR overview error:', error);
+    } finally {
+        if (button) button.disabled = false;
+        nvrOverviewRequestInProgress = false;
+    }
+}
+
+function notifyOverviewStatusChanges(units) {
+    const previousStatuses = previousOverviewCameraStatuses;
+    const nextStatuses = new Map(previousStatuses || []);
+    const wentOffline = [];
+    const recovered = [];
+
+    units.forEach(unit => {
+        if (unit.error) return;
+
+        const unitPrefix = `${unit.ip}:`;
+        nextStatuses.forEach((_, key) => {
+            if (key.startsWith(unitPrefix)) nextStatuses.delete(key);
+        });
+
+        (unit.channels || []).forEach(camera => {
+            const cameraKey = `${unit.ip}:${camera.channel_id ?? camera.channel}`;
+            const previousStatus = previousStatuses?.get(cameraKey);
+            nextStatuses.set(cameraKey, camera.status);
+
+            if (previousStatus === 'ONLINE' && camera.status === 'OFFLINE') {
+                wentOffline.push({ unit, camera });
+            } else if (previousStatus === 'OFFLINE' && camera.status === 'ONLINE') {
+                recovered.push({ unit, camera });
+            }
+        });
+    });
+
+    previousOverviewCameraStatuses = nextStatuses;
+    if (!previousStatuses) return;
+
+    const summarize = cameras => {
+        const names = cameras.slice(0, 5).map(({ unit, camera }) =>
+            `${unit.name} ${camera.channel || `CH-${camera.channel_id}`} ${camera.name}`
+        );
+        const additionalCount = cameras.length - names.length;
+        return `${names.join('; ')}${additionalCount > 0 ? `; +${additionalCount} more` : ''}`;
+    };
+
+    if (wentOffline.length) {
+        sendDesktopAlert('CCTV Camera Offline', summarize(wentOffline));
+        triggerChime(false);
+    }
+    if (recovered.length) {
+        sendDesktopAlert('CCTV Camera Recovered', summarize(recovered));
+        triggerChime(true);
+    }
+}
+
+function renderNvrOverview() {
+    if (!cachedNvrOverview) return;
+
+    const units = cachedNvrOverview.units || [];
+    const unitSelect = document.getElementById('overviewUnitSelect');
+    const tbody = document.getElementById('overviewCameraTbody');
+    const selectedUnits = selectedOverviewUnitIp
+        ? units.filter(unit => unit.ip === selectedOverviewUnitIp)
+        : units;
+    const channels = selectedUnits.flatMap(unit =>
+        (unit.channels || []).map(camera => ({ ...camera, unit }))
+    );
+    const working = channels.filter(camera => camera.status === 'ONLINE').length;
+    const stopped = channels.length - working;
+    const isCameraVisible = camera =>
+        activeOverviewStatusFilter === 'ALL' ||
+        (activeOverviewStatusFilter === 'WORKING'
+            ? camera.status === 'ONLINE'
+            : camera.status !== 'ONLINE');
+    const visibleChannels = channels.filter(isCameraVisible);
+    const selectedUnit = selectedUnits.length === 1 && selectedOverviewUnitIp
+        ? selectedUnits[0]
+        : null;
+
+    document.getElementById('overviewTotalCameras').innerText = channels.length;
+    document.getElementById('overviewWorkingCameras').innerText = working;
+    document.getElementById('overviewStoppedCameras').innerText = stopped;
+    document.getElementById('overviewCameraScope').innerText = selectedUnit
+        ? `${selectedUnit.name} (${selectedUnit.short_ip || selectedUnit.ip})`
+        : 'All configured NVRs';
+    [
+        ['overviewFilterAll', 'ALL'],
+        ['overviewFilterWorking', 'WORKING'],
+        ['overviewFilterStopped', 'STOPPED'],
+    ].forEach(([id, filter]) => {
+        const button = document.getElementById(id);
+        button.classList.toggle('active', activeOverviewStatusFilter === filter);
+        button.setAttribute('aria-pressed', String(activeOverviewStatusFilter === filter));
+    });
+
+    const options = [new Option('All NVRs', '')];
+    units.forEach(unit => {
+        const label = `${unit.short_ip || unit.ip} (${formatUnitDisplayName(unit.name)})`;
+        options.push(new Option(label, unit.ip));
+    });
+    unitSelect.replaceChildren(...options);
+    unitSelect.value = selectedOverviewUnitIp;
+
+    const rows = document.createDocumentFragment();
+    selectedUnits.forEach(unit => {
+        if (unit.error) {
+            const row = document.createElement('tr');
+            const errorCell = document.createElement('td');
+            errorCell.colSpan = 6;
+            errorCell.textContent =
+                `${unit.name} (${unit.short_ip || unit.ip}) — NVR DOWN: ${unit.error}`;
+            row.appendChild(errorCell);
+            rows.appendChild(row);
+        }
+
+        (unit.channels || []).filter(isCameraVisible).forEach(camera => {
+            const row = document.createElement('tr');
+            const values = [
+                unit.short_ip || unit.ip,
+                camera.channel || `CH-${camera.channel_id}`,
+                camera.name || 'Unnamed camera',
+                camera.ip || 'N/A',
+            ];
+            values.forEach((value, index) => {
+                const cell = document.createElement('td');
+                cell.textContent = value;
+                if (index === 1) {
+                    const strong = document.createElement('strong');
+                    strong.textContent = value;
+                    cell.replaceChildren(strong);
+                }
+                row.appendChild(cell);
+            });
+
+            const statusCell = document.createElement('td');
+            const isWorking = camera.status === 'ONLINE';
+            const badge = document.createElement('span');
+            badge.className = `badge ${isWorking ? 'badge-green' : 'badge-red'}`;
+            badge.textContent = isWorking ? 'WORKING' : 'STOPPED';
+            statusCell.appendChild(badge);
+            row.appendChild(statusCell);
+
+            const detailsCell = document.createElement('td');
+            detailsCell.textContent = camera.diagnostic || (isWorking ? 'Active Stream' : 'No Signal');
+            row.appendChild(detailsCell);
+            rows.appendChild(row);
+        });
+    });
+
+    if (!visibleChannels.length && !selectedUnits.some(unit => unit.error)) {
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+        cell.colSpan = 6;
+        cell.textContent = channels.length
+            ? `No ${activeOverviewStatusFilter.toLowerCase()} cameras.`
+            : 'No camera status data is available.';
+        row.appendChild(cell);
+        rows.appendChild(row);
+    }
+    tbody.replaceChildren(rows);
+}
+
+function setOverviewStatusFilter(filter) {
+    activeOverviewStatusFilter = filter;
+    renderNvrOverview();
+}
+
+function selectOverviewNvr(ip) {
+    selectedOverviewUnitIp = ip;
+    renderNvrOverview();
 }
 
 async function submitStorageCheck() {
@@ -1688,7 +1900,7 @@ function requestDesktopNotificationPermission() {
         if (permission === 'granted') {
             sendDesktopAlert(
                 'Desktop Alerts: ON',
-                'Camera health alerts run while the dashboard is open. Recording alerts are checked after a manual playback audit.'
+                'Camera health and overview alerts are checked about every 45 seconds while the dashboard is open. Recording alerts are checked after a manual playback audit.'
             );
             triggerChime(true);
         }
@@ -1757,6 +1969,8 @@ setInterval(() => {
         scanUpDownHealth(activeUnitIp);
     }
 }, 45000);
+
+setInterval(loadNvrOverview, 45000);
 
 // =========================================================================
 // Copy Report Functions for Sir / Technicians

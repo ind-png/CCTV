@@ -21,6 +21,7 @@ from config import (
 )
 from services.status_checker import (
     scan_ip_channels,
+    scan_all_nvr_statuses,
     check_channel_playback,
     bulk_scan_unit_gaps,
     get_nvr_storage,
@@ -233,6 +234,17 @@ class CameraAPIRouter(SimpleHTTPRequestHandler):
                 for ip, conf in UNITS_CONFIG.items()
             ]
             self._send_json({"units": units}, status=200)
+            return
+
+        if parsed.path == '/api/nvr-overview':
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                overview = loop.run_until_complete(scan_all_nvr_statuses())
+            finally:
+                loop.close()
+
+            self._send_json(overview, status=200)
             return
 
         # Read recording stop/resume history saved by playback monitoring.

@@ -313,6 +313,56 @@ async def scan_ip_channels(query_ip):
     }
 
 
+async def scan_all_nvr_statuses():
+    """Read camera health from every configured NVR for the overview dashboard."""
+    semaphore = asyncio.Semaphore(2)
+
+    async def scan_unit(ip, unit_info):
+        async with semaphore:
+            data = await scan_ip_channels(ip)
+
+        if data.get("error"):
+            return {
+                "ip": ip,
+                "short_ip": unit_info.get("short_ip", ip),
+                "name": unit_info.get("name", "NVR Unit"),
+                "status": "DOWN",
+                "total": 0,
+                "online": 0,
+                "offline": 0,
+                "channels": [],
+                "error": data.get("message", "Could not retrieve NVR status."),
+            }
+
+        offline = data.get("offline", 0)
+        total = data.get("total", 0)
+        return {
+            "ip": data.get("ip", ip),
+            "short_ip": data.get("short_ip", unit_info.get("short_ip", ip)),
+            "name": data.get("name", unit_info.get("name", "NVR Unit")),
+            "status": "STOPPED" if offline else "ALL_OK",
+            "total": total,
+            "online": data.get("online", 0),
+            "offline": offline,
+            "channels": data.get("channels", []),
+            "error": None,
+        }
+
+    units = await asyncio.gather(
+        *(scan_unit(ip, unit_info) for ip, unit_info in UNITS_CONFIG.items())
+    )
+    return {
+        "total_nvrs": len(units),
+        "up_nvrs": sum(unit["status"] != "DOWN" for unit in units),
+        "down_nvrs": sum(unit["status"] == "DOWN" for unit in units),
+        "total_cameras": sum(unit["total"] for unit in units),
+        "online_cameras": sum(unit["online"] for unit in units),
+        "offline_cameras": sum(unit["offline"] for unit in units),
+        "all_ok": all(unit["status"] == "ALL_OK" for unit in units),
+        "units": units,
+    }
+
+
 def _channel_audio_enabled(element):
     audio_values = []
     for node in element.iter():

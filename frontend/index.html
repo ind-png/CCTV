@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/style.css?v=20261216-audio-storage-v1">
+    <link rel="stylesheet" href="css/style.css?v=20261219-nvr-overview-v2">
 </head>
 <body>
 
@@ -32,7 +32,10 @@
 
             <nav class="sidebar-nav">
                 <span class="nav-heading">MAIN MODULES</span>
-                <button class="nav-link active" id="navItemUpDown" onclick="switchMainTab('updown')">
+                <button class="nav-link active" id="navItemOverview" onclick="switchMainTab('overview')">
+                    <span class="nav-label">NVR Overview</span>
+                </button>
+                <button class="nav-link" id="navItemUpDown" onclick="switchMainTab('updown')">
                     <span class="nav-label">Camera Health</span>
                 </button>
                 
@@ -69,7 +72,7 @@
                 <div class="breadcrumb">
                     <span class="crumb-root">Dashboard</span>
                     <span class="crumb-separator">/</span>
-                    <span class="crumb-current" id="crumbCurrent">Camera Health</span>
+                    <span class="crumb-current" id="crumbCurrent">NVR Overview</span>
                 </div>
                 <div class="top-status">
                     <span class="status-chip" id="activeUnitChip" style="display:none;">NVR: Connected</span>
@@ -102,9 +105,72 @@
                 </div>
 
                 <!-- ========================================================= -->
-                <!-- MODULE 1: CAMERA HEALTH (UP & DOWN)                       -->
+                <!-- MODULE 1: ALL NVR STATUS OVERVIEW                        -->
                 <!-- ========================================================= -->
-                <div id="viewUpDown" class="view-panel active">
+                <div id="viewOverview" class="view-panel active">
+                    <div class="overview-heading">
+                        <div>
+                            <h3 class="portal-title">NVR Overview</h3>
+                            <p class="portal-subtitle">View camera totals and live status across all configured NVRs</p>
+                        </div>
+                        <button class="btn-secondary" id="btnRefreshOverview" type="button" onclick="loadNvrOverview()">
+                            Refresh Status
+                        </button>
+                    </div>
+
+                    <div class="metrics-grid overview-metrics">
+                        <button class="card metric-card overview-filter-card active" id="overviewFilterAll" type="button" aria-pressed="true" onclick="setOverviewStatusFilter('ALL')">
+                            <span class="m-label">Total Cameras</span>
+                            <span id="overviewTotalCameras" class="m-num">--</span>
+                            <span class="m-sub" id="overviewCameraScope">All configured NVRs</span>
+                        </button>
+                        <button class="card metric-card overview-filter-card" id="overviewFilterWorking" type="button" aria-pressed="false" onclick="setOverviewStatusFilter('WORKING')">
+                            <span class="m-label">Working</span>
+                            <span id="overviewWorkingCameras" class="m-num green-text">--</span>
+                            <span class="m-sub">Live stream active</span>
+                        </button>
+                        <button class="card metric-card overview-filter-card" id="overviewFilterStopped" type="button" aria-pressed="false" onclick="setOverviewStatusFilter('STOPPED')">
+                            <span class="m-label">Stopped</span>
+                            <span id="overviewStoppedCameras" class="m-num red-text">--</span>
+                            <span class="m-sub">Signal or stream unavailable</span>
+                        </button>
+                    </div>
+
+                    <div class="card table-card">
+                        <div class="table-header-block">
+                            <div>
+                                <h4 class="table-headline">Camera List</h4>
+                                <p id="overviewUpdatedAt" class="table-sub-caption">Checking configured NVRs...</p>
+                            </div>
+                        </div>
+                        <div class="overview-unit-filter">
+                            <label for="overviewUnitSelect">NVR list</label>
+                            <select id="overviewUnitSelect" class="overview-unit-select" onchange="selectOverviewNvr(this.value)">
+                                <option value="">All NVRs</option>
+                            </select>
+                        </div>
+                        <div class="table-scroll">
+                            <table class="custom-table">
+                                <thead>
+                                    <tr>
+                                        <th>NVR</th>
+                                        <th>Channel</th>
+                                        <th>Camera Name</th>
+                                        <th>Camera IP</th>
+                                        <th>Status</th>
+                                        <th>Details</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="overviewCameraTbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ========================================================= -->
+                <!-- MODULE 2: CAMERA HEALTH (UP & DOWN)                       -->
+                <!-- ========================================================= -->
+                <div id="viewUpDown" class="view-panel hidden">
 
                     <nav class="nvr-shortcut-bar" aria-label="NVR login shortcuts">
                         <span class="nvr-shortcut-label">OPEN NVR LOGIN</span>
@@ -231,7 +297,7 @@
                 </div>
 
                 <!-- ========================================================= -->
-                <!-- MODULE 2: PLAYBACK & GAP AUDIT (RECORDING CONTINUITY)     -->
+                <!-- MODULE 3: PLAYBACK & GAP AUDIT (RECORDING CONTINUITY)     -->
                 <!-- ========================================================= -->
                 <div id="viewPlayback" class="view-panel hidden">
 
@@ -384,7 +450,7 @@
                 </div>
 
                 <!-- ========================================================= -->
-                <!-- MODULE 3: NVR STORAGE                                    -->
+                <!-- MODULE 4: NVR STORAGE                                    -->
                 <!-- ========================================================= -->
                 <div id="viewStorage" class="view-panel hidden">
                     <div class="portal-card-container">
@@ -585,6 +651,6 @@
     <!-- Toast Notification -->
     <div id="toastNotification" class="toast hidden">Copied to clipboard!</div>
 
-    <script src="js/app.js?v=20261216-audio-storage-v1"></script>
+    <script src="js/app.js?v=20261219-nvr-overview-v2"></script>
 </body>
 </html>

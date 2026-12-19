@@ -25,6 +25,7 @@ from services.status_checker import (
     parse_nvr_storage,
     parse_streaming_channel_audio,
     parse_track_recording_schedules,
+    scan_all_nvr_statuses,
     scan_ip_channels,
 )
 from main import CameraAPIRouter
@@ -62,6 +63,58 @@ TRACKS_XML = """\
 
 
 class RecordingScheduleTests(unittest.TestCase):
+    def test_all_nvr_overview_counts_statuses_and_keeps_scan_errors_visible(self):
+        async def mock_scan(ip):
+            responses = {
+                "192.168.1.10": {
+                    "success": True, "ip": ip, "short_ip": "1.10", "name": "Healthy",
+                    "total": 2, "online": 2, "offline": 0,
+                    "channels": [{"channel": "CH-01", "name": "Lobby", "status": "ONLINE"}],
+                },
+                "192.168.1.11": {
+                    "success": True, "ip": ip, "short_ip": "1.11", "name": "Stopped",
+                    "total": 3, "online": 2, "offline": 1,
+                },
+                "192.168.1.12": {"error": True, "message": "Connection Timeout"},
+            }
+            return responses[ip]
+
+        with (
+            patch(
+                "services.status_checker.UNITS_CONFIG",
+                {
+                    "192.168.1.10": {"name": "Healthy", "short_ip": "1.10"},
+                    "192.168.1.11": {"name": "Stopped", "short_ip": "1.11"},
+                    "192.168.1.12": {"name": "Unavailable", "short_ip": "1.12"},
+                },
+            ),
+            patch(
+                "services.status_checker.scan_ip_channels",
+                new_callable=AsyncMock,
+                side_effect=mock_scan,
+            ),
+        ):
+            result = asyncio.run(scan_all_nvr_statuses())
+
+        self.assertEqual(
+            (result["total_nvrs"], result["up_nvrs"], result["down_nvrs"]),
+            (3, 2, 1),
+        )
+        self.assertEqual(
+            (result["total_cameras"], result["online_cameras"], result["offline_cameras"]),
+            (5, 4, 1),
+        )
+        self.assertFalse(result["all_ok"])
+        self.assertEqual(
+            [unit["status"] for unit in result["units"]],
+            ["ALL_OK", "STOPPED", "DOWN"],
+        )
+        self.assertEqual(result["units"][2]["error"], "Connection Timeout")
+        self.assertEqual(
+            result["units"][0]["channels"],
+            [{"channel": "CH-01", "name": "Lobby", "status": "ONLINE"}],
+        )
+
     def test_nvr_clock_uses_its_reported_local_offset(self):
         device_timezone, now = parse_nvr_clock(
             "<Time><localTime>2026-11-19T12:54:42+05:30</localTime></Time>"
@@ -168,6 +221,26 @@ class RecordingScheduleTests(unittest.TestCase):
             {"error": "Please log in to continue."},
             status=401,
         )
+
+    def test_nvr_overview_api_returns_aggregated_status_to_authenticated_clients(self):
+        handler = object.__new__(CameraAPIRouter)
+        handler.path = "/api/nvr-overview"
+        handler.client_address = ("127.0.0.1", 12345)
+        handler.headers = {"Cookie": "camera_inspector_session=overview-test"}
+        handler._send_json = Mock()
+        overview = {"total_nvrs": 1, "all_ok": True, "units": []}
+
+        with (
+            patch.dict("main.AUTH_SESSIONS", {"overview-test": 9999999999}, clear=True),
+            patch(
+                "main.scan_all_nvr_statuses",
+                new_callable=AsyncMock,
+                return_value=overview,
+            ),
+        ):
+            handler.do_GET()
+
+        handler._send_json.assert_called_once_with(overview, status=200)
 
     def test_login_rejects_invalid_credentials_without_creating_a_session(self):
         body = json.dumps({
