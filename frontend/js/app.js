@@ -1,15 +1,12 @@
 // frontend/js/app.js
 // CCTV Operations & Intelligence System - Client Logic
 
-let activeUnitIp = '';
 let activePlaybackUnitIp = '';
-let activeMainTab = 'overview'; // 'overview', 'updown', 'playback', 'storage', or 'history'
+let activeMainTab = 'overview'; // 'overview', 'playback', 'storage', or 'history'
 let auditDays = 2;
 
 // Cached State
-let cachedUpDownData = null;
 let cachedPlaybackData = null;
-let cachedHealthPlaybackData = null;
 let cachedNvrOverview = null;
 let selectedOverviewUnitIp = '';
 let activeOverviewStatusFilter = 'ALL';
@@ -19,7 +16,6 @@ let previousOfflineSet = new Set();
 let playbackAuditInProgress = false;
 
 // Active Filters
-let activeUpDownFilter = 'ALL';
 let activePlaybackFilter = 'ALL';
 let lastModalPlaybackData = null;
 let auditMinGap = 300; // 5 minutes default real gap threshold
@@ -47,13 +43,6 @@ document.addEventListener('DOMContentLoaded', () => {
     loadNvrOverview();
 
     // Wire Enter key listeners for smooth typing experience
-    const upDownInput = document.getElementById('upDownIpInput');
-    if (upDownInput) {
-        upDownInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') submitUpDownScan();
-        });
-    }
-
     const playbackInput = document.getElementById('playbackIpInput');
     if (playbackInput) {
         playbackInput.addEventListener('keydown', (e) => {
@@ -155,26 +144,22 @@ function switchMainTab(tab) {
 
     // Toggle vertical sidebar button styles
     const btnOverview = document.getElementById('navItemOverview');
-    const btnUpDown = document.getElementById('navItemUpDown');
     const btnPlayback = document.getElementById('navItemPlayback');
     const btnHistory = document.getElementById('navItemHistory');
     const btnStorage = document.getElementById('navItemStorage');
 
     if (btnOverview) btnOverview.classList.toggle('active', tab === 'overview');
-    if (btnUpDown) btnUpDown.classList.toggle('active', tab === 'updown');
     if (btnPlayback) btnPlayback.classList.toggle('active', tab === 'playback');
     if (btnHistory) btnHistory.classList.toggle('active', tab === 'history');
     if (btnStorage) btnStorage.classList.toggle('active', tab === 'storage');
 
     // Toggle view containers
     const viewOverview = document.getElementById('viewOverview');
-    const viewUpDown = document.getElementById('viewUpDown');
     const viewPlayback = document.getElementById('viewPlayback');
     const viewHistory = document.getElementById('viewHistory');
     const viewStorage = document.getElementById('viewStorage');
 
     if (viewOverview) viewOverview.classList.toggle('hidden', tab !== 'overview');
-    if (viewUpDown) viewUpDown.classList.toggle('hidden', tab !== 'updown');
     if (viewPlayback) viewPlayback.classList.toggle('hidden', tab !== 'playback');
     if (viewHistory) viewHistory.classList.toggle('hidden', tab !== 'history');
     if (viewStorage) viewStorage.classList.toggle('hidden', tab !== 'storage');
@@ -184,13 +169,11 @@ function switchMainTab(tab) {
     if (crumb) {
         crumb.innerText = tab === 'overview'
             ? 'NVR Overview'
-            : tab === 'updown'
-                ? 'Camera Health (Up/Down)'
-                : tab === 'playback'
-                    ? 'Playback & Gap Audit'
-                    : tab === 'storage'
-                        ? 'Camera Storage'
-                        : 'Recording History';
+            : tab === 'playback'
+                ? 'Playback & Gap Audit'
+                : tab === 'storage'
+                    ? 'Camera Storage'
+                    : 'Recording History';
     }
 
     if (tab === 'history') loadRecordingHistory();
@@ -502,297 +485,6 @@ function renderStorageResults(data) {
 }
 
 // =========================================================================
-// MODULE 1: Camera Health (Up & Down Live Status)
-// =========================================================================
-function submitUpDownScan() {
-    const input = document.getElementById('upDownIpInput');
-    let targetIp = input ? input.value.trim() : '';
-
-    if (!targetIp) {
-        targetIp = activeUnitIp || '19.10';
-        if (input) input.value = targetIp;
-    }
-
-    scanUpDownHealth(targetIp);
-}
-
-async function scanUpDownHealth(targetIp) {
-    const loader = document.getElementById('globalLoader');
-    const loaderMsg = document.getElementById('loaderMessage');
-    const errorAlert = document.getElementById('globalErrorAlert');
-    const scanBtn = document.getElementById('btnCheckUpDown');
-    const resultsArea = document.getElementById('upDownResultsArea');
-
-    errorAlert.classList.add('hidden');
-    loaderMsg.innerText = `Connecting to ${targetIp} safely via single bulk ISAPI... Zero-Lockout guaranteed.`;
-    loader.classList.remove('hidden');
-    if (scanBtn) scanBtn.disabled = true;
-
-    try {
-        const resp = await fetch(`/api/check-status?ip=${encodeURIComponent(targetIp)}`);
-        const data = await resp.json();
-
-        if (!resp.ok || data.error) {
-            throw new Error(data.error || "Failed to inspect camera health");
-        }
-
-        cachedUpDownData = data;
-        activeUnitIp = data.ip || targetIp;
-        if (cachedHealthPlaybackData && cachedHealthPlaybackData.unit_ip !== activeUnitIp) {
-            cachedHealthPlaybackData = null;
-        }
-
-        // Update Top Active Unit Chip
-        const unitChip = document.getElementById('activeUnitChip');
-        if (unitChip) {
-            unitChip.innerText = `NVR: ${data.name || 'Unit'} (${data.ip})`;
-            unitChip.style.display = 'inline-block';
-        }
-
-        // Auto-Recovery & Alert Tracking
-        trackRecoveryAndAlerts(data);
-
-        // Update Stat Cards
-        document.getElementById('upDownTotal').innerText = data.total || 0;
-        document.getElementById('upDownOnline').innerText = data.online || 0;
-        document.getElementById('upDownOffline').innerText = data.offline || 0;
-
-        // Filter Counts
-        document.getElementById('fCountAll').innerText = data.total || 0;
-        document.getElementById('fCountOffline').innerText = data.offline || 0;
-        document.getElementById('fCountOnline').innerText = data.online || 0;
-
-        // Reveal results container smoothly!
-        if (resultsArea) resultsArea.classList.remove('hidden');
-
-        // Render Table
-        renderUpDownTable();
-
-    } catch (err) {
-        showGlobalError(err.message);
-        console.error("Up/Down scan error:", err);
-    } finally {
-        loader.classList.add('hidden');
-        if (scanBtn) scanBtn.disabled = false;
-    }
-}
-
-// Map of unit IP -> Set of offline channel IDs
-let previousOfflineByUnit = {};
-
-function trackRecoveryAndAlerts(data) {
-    const unitKey = data.ip;
-    const channels = data.channels || [];
-    const hasPreviousSnapshot = Object.prototype.hasOwnProperty.call(
-        previousOfflineByUnit,
-        unitKey
-    );
-    const prevOfflineSet = previousOfflineByUnit[unitKey] || new Set();
-    const currentOfflineIds = new Set(
-        channels.filter(camera => camera.status === 'OFFLINE').map(camera => camera.channel_id)
-    );
-    const newlyOfflineList = hasPreviousSnapshot
-        ? channels.filter(camera =>
-            camera.status === 'OFFLINE' && !prevOfflineSet.has(camera.channel_id)
-        )
-        : [];
-
-    // Report recovered cameras; stopped cameras stay in the Stopped category.
-    const recoveredList = [];
-    prevOfflineSet.forEach(cid => {
-        if (!currentOfflineIds.has(cid)) {
-            const cam = channels.find(c => c.channel_id === cid);
-            if (cam) {
-                recoveredList.push({
-                    channel: cam.channel,
-                    name: cam.name,
-                    ip: cam.ip
-                });
-            }
-        }
-    });
-
-    const recBanner = document.getElementById('recoveredBanner');
-    const recCount = document.getElementById('recoveredBannerCount');
-    const recContainer = document.getElementById('recoveredItemsContainer');
-
-    if (recoveredList.length > 0 && prevOfflineSet.size > 0) {
-        if (recCount) recCount.innerText = `${recoveredList.length} Cameras Recovered`;
-        if (recContainer) {
-            recContainer.innerHTML = '';
-            recoveredList.forEach(c => {
-                const row = document.createElement('div');
-                row.className = 'recovered-item-row';
-                row.innerHTML = `
-                    <span class="recovered-badge">ONLINE</span>
-                    <strong>${c.channel}</strong>: ${c.name}
-                    <span style="color:#047857; font-size:12px; margin-left:auto;">[IP: ${c.ip}] - Camera connection restored</span>
-                `;
-                recContainer.appendChild(row);
-            });
-        }
-        if (recBanner) recBanner.classList.remove('hidden');
-        sendDesktopAlert(
-            'CCTV Camera Recovered',
-            recoveredList.map(camera => `${camera.channel} ${camera.name}`).join('; ')
-        );
-        triggerChime(true);
-    } else {
-        if (recBanner) recBanner.classList.add('hidden');
-    }
-
-    if (newlyOfflineList.length) {
-        const cameraList = newlyOfflineList
-            .slice(0, 5)
-            .map(camera => `${camera.channel} ${camera.name}`)
-            .join('; ');
-        const additionalCount = newlyOfflineList.length - 5;
-        sendDesktopAlert(
-            'CCTV Camera Offline',
-            `${cameraList}${additionalCount > 0 ? `; +${additionalCount} more` : ''}`
-        );
-        triggerChime(false);
-    }
-
-    // Save current offline set for this specific unit
-    previousOfflineByUnit[unitKey] = currentOfflineIds;
-}
-
-function dismissRecoveredBanner() {
-    document.getElementById('recoveredBanner').classList.add('hidden');
-}
-
-function setUpDownFilter(filter) {
-    activeUpDownFilter = filter;
-    ['fAll', 'fOffline', 'fOnline'].forEach(id => {
-        const btn = document.getElementById(id);
-        if (btn) btn.classList.remove('active');
-    });
-
-    if (filter === 'ALL') {
-        const b = document.getElementById('fAll');
-        if (b) b.classList.add('active');
-    } else if (filter === 'OFFLINE') {
-        const b = document.getElementById('fOffline');
-        if (b) b.classList.add('active');
-    } else if (filter === 'ONLINE') {
-        const b = document.getElementById('fOnline');
-        if (b) b.classList.add('active');
-    }
-
-    renderUpDownTable();
-}
-
-function onUpDownSearch() {
-    renderUpDownTable();
-}
-
-function renderUpDownTable() {
-    if (!cachedUpDownData) return;
-
-    const tbody = document.getElementById('upDownTbody');
-    const noResults = document.getElementById('upDownNoResults');
-    const searchVal = (document.getElementById('upDownSearch').value || '').trim().toLowerCase();
-
-    const channels = cachedUpDownData.channels || [];
-    const cachedGapByChannel = new Map();
-    if (cachedHealthPlaybackData?.unit_ip === activeUnitIp) {
-        const cameraLists = [
-            cachedHealthPlaybackData.gaps_list || [],
-            cachedHealthPlaybackData.continuous_list || [],
-            cachedHealthPlaybackData.stopped_list || [],
-            cachedHealthPlaybackData.time_issue_list || []
-        ];
-        cameraLists.forEach(cameraList => {
-            cameraList.forEach(camera => {
-                const channelId = Number(camera.channel_id);
-                if (Number.isFinite(channelId) && !cachedGapByChannel.has(channelId)) {
-                    cachedGapByChannel.set(channelId, camera);
-                }
-            });
-        });
-    }
-
-    const filtered = channels.filter(item => {
-        if (activeUpDownFilter === 'ONLINE' && item.status !== 'ONLINE') return false;
-        if (activeUpDownFilter === 'OFFLINE' && item.status !== 'OFFLINE') return false;
-
-        if (searchVal) {
-            const mName = (item.name || '').toLowerCase().includes(searchVal);
-            const mCh = (item.channel || '').toLowerCase().includes(searchVal);
-            const mIp = (item.ip || '').toLowerCase().includes(searchVal);
-            const mDiag = (item.diagnostic || '').toLowerCase().includes(searchVal);
-            return mName || mCh || mIp || mDiag;
-        }
-        return true;
-    });
-
-    if (filtered.length === 0) {
-        tbody.replaceChildren();
-        noResults.classList.remove('hidden');
-        return;
-    } else {
-        noResults.classList.add('hidden');
-    }
-
-    const rows = document.createDocumentFragment();
-    filtered.forEach(item => {
-        const row = document.createElement('tr');
-        const isOnline = item.status === 'ONLINE';
-
-        if (!isOnline) {
-            row.classList.add('row-stopped');
-        }
-
-        const streamBadge = isOnline 
-            ? `<span class="badge badge-green">UP (Online)</span>` 
-            : `<span class="badge badge-red">DOWN (Offline)</span>`;
-
-        const ipBadge = item.ip && item.ip !== 'N/A'
-            ? `<code style="background:#eff6ff; color:#0284c7; padding:2px 8px; border-radius:6px; border:1px solid #bfdbfe; font-size:12px;">${item.ip}</code>`
-            : `<span style="color:#94a3b8">N/A</span>`;
-
-        row.innerHTML = `
-            <td><strong>${item.channel}</strong></td>
-            <td><strong>${item.name}</strong></td>
-            <td>${ipBadge}</td>
-            <td>${streamBadge}</td>
-            <td style="color:${isOnline ? '#475569' : '#dc2626'}">${item.diagnostic || 'Active Stream'}</td>
-        `;
-
-        const gapCell = document.createElement('td');
-        gapCell.style.textAlign = 'center';
-        gapCell.id = `gapCell-${item.channel_id}`;
-
-        const cachedGapCam = cachedGapByChannel.get(Number(item.channel_id)) || null;
-
-        if (cachedGapCam) {
-            const hasGaps = Number(cachedGapCam.gaps_count) > 0;
-            const isStopped = cachedGapCam.recording_state === 'STOPPED';
-            const isUnverified = cachedGapCam.recording_state === 'TIME_UNCERTAIN';
-            const badgeClass = isUnverified ? 'badge-amber' : isStopped ? 'badge-red' : (hasGaps ? 'badge-amber' : 'badge-green');
-            const badgeText = isUnverified
-                ? 'Unverified'
-                : isStopped
-                    ? 'Stopped'
-                    : hasGaps
-                        ? `${cachedGapCam.gaps_count} Gap(s)`
-                        : 'No Gaps';
-            gapCell.innerHTML = `<span class="badge ${badgeClass}" style="font-size:11px;">${badgeText}</span>`;
-        } else {
-            gapCell.innerHTML = cachedHealthPlaybackData &&
-                cachedHealthPlaybackData.unit_ip === activeUnitIp
-                ? '<span class="muted-value">Not returned</span>'
-                : '<span class="muted-value">Run Playback Audit</span>';
-        }
-
-        row.appendChild(gapCell);
-        rows.appendChild(row);
-    });
-    tbody.replaceChildren(rows);
-}
-
-// =========================================================================
 // MODULE 2: Playback & Gap Audit (Recording Continuity)
 // =========================================================================
 function setAuditDays(days) {
@@ -910,7 +602,6 @@ function updatePlaybackResultSummary(data) {
     document.getElementById('pbCountMotion').innerText = motionCount;
     document.getElementById('pbCountAudio').innerText = audioCount;
 
-    updateHealthGapSummary(data);
     const issueCount = gapCameraCount + stoppedCount;
     const navBadge = document.getElementById('navPlaybackBadge');
     if (navBadge) {
@@ -921,35 +612,6 @@ function updatePlaybackResultSummary(data) {
             navBadge.style.display = 'none';
         }
     }
-}
-
-function updateHealthGapSummary(data) {
-    if (Number(data.audit_days) !== 2) return;
-    cachedHealthPlaybackData = data;
-
-    const gapCount = (data.gaps_list || []).length;
-    const stoppedCount = (data.stopped_list || []).length;
-    const unverifiedCount = (data.time_issue_list || []).length;
-    const gapValue = document.getElementById('healthGapsFound');
-    const gapSub = document.getElementById('healthGapsFoundSub');
-
-    if (gapValue) {
-        gapValue.innerText = gapCount
-            ? `${gapCount} gap cam${gapCount === 1 ? '' : 's'}`
-            : '0 gaps';
-        gapValue.classList.toggle('green-text', gapCount === 0 && stoppedCount === 0);
-        gapValue.classList.toggle('amber-text', gapCount > 0 || stoppedCount > 0);
-    }
-    if (gapSub) {
-        const statusParts = [
-            `${data.scanned_count || 0} checked`,
-            `${stoppedCount} stopped`,
-        ];
-        if (unverifiedCount) statusParts.push(`${unverifiedCount} unverified`);
-        gapSub.innerText = `48h · ${statusParts.join(' · ')} · ${formatProjectDateTime(data.audited_at)}`;
-    }
-
-    if (activeUnitIp === data.unit_ip) renderUpDownTable();
 }
 
 function formatUnitDisplayName(name) {
@@ -1963,45 +1625,11 @@ function triggerChime(isPositive = true) {
     }
 }
 
-// Camera health polling is independent of playback audits.
-setInterval(() => {
-    if (activeUnitIp && cachedUpDownData) {
-        scanUpDownHealth(activeUnitIp);
-    }
-}, 45000);
-
 setInterval(loadNvrOverview, 45000);
 
 // =========================================================================
 // Copy Report Functions for Sir / Technicians
 // =========================================================================
-function copyUpDownReport() {
-    if (!cachedUpDownData) return;
-    const channels = cachedUpDownData.channels || [];
-    const offlineList = channels.filter(c => c.status === 'OFFLINE');
-
-    let report = `📋 CCTV HEALTH INSPECTION REPORT\n`;
-    report += `Unit: ${cachedUpDownData.name} (${activeUnitIp})\n`;
-    report += `Date & Time: ${formatProjectDateTime(new Date())}\n`;
-    report += `Total Cameras: ${channels.length} | Online: ${cachedUpDownData.online} | Offline: ${cachedUpDownData.offline}\n`;
-    report += `--------------------------------------------------\n`;
-
-    if (offlineList.length === 0) {
-        report += `✅ All cameras are UP and functioning normally!\n`;
-    } else {
-        report += `🔴 DOWN (OFFLINE) CAMERAS LIST:\n`;
-        offlineList.forEach((c, idx) => {
-            report += `${idx + 1}. [${c.channel}] ${c.name}\n`;
-            report += `   IP: ${c.ip} | State: OFFLINE\n`;
-            report += `   Reason: ${c.diagnostic}\n`;
-        });
-    }
-    report += `--------------------------------------------------\n`;
-    report += `Generated by CCTV Operations Dashboard (Zero-Lockout Safe)`;
-
-    copyTextToClipboard(report, `Copied Health Report for ${cachedUpDownData.name}!`);
-}
-
 function copyPlaybackGapReport() {
     if (!cachedPlaybackData) return;
     const data = cachedPlaybackData;

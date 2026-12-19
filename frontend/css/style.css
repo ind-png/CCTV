@@ -3349,6 +3349,10 @@ body {
     box-shadow: 0 5px 18px rgba(15, 23, 42, 0.04);
 }
 
+.overview-nvr-shortcut-bar {
+    margin-bottom: 16px;
+}
+
 .nvr-shortcut-label {
     flex: 0 0 auto;
     color: #64748b;

@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/style.css?v=20261219-nvr-overview-v2">
+    <link rel="stylesheet" href="css/style.css?v=20261219-nvr-overview-v3">
 </head>
 <body>
 
@@ -35,10 +35,6 @@
                 <button class="nav-link active" id="navItemOverview" onclick="switchMainTab('overview')">
                     <span class="nav-label">NVR Overview</span>
                 </button>
-                <button class="nav-link" id="navItemUpDown" onclick="switchMainTab('updown')">
-                    <span class="nav-label">Camera Health</span>
-                </button>
-                
                 <button class="nav-link" id="navItemPlayback" onclick="switchMainTab('playback')">
                     <span class="nav-label">Playback Audit</span>
                     <span class="nav-badge" id="navPlaybackBadge" style="display:none;">0</span>
@@ -108,6 +104,11 @@
                 <!-- MODULE 1: ALL NVR STATUS OVERVIEW                        -->
                 <!-- ========================================================= -->
                 <div id="viewOverview" class="view-panel active">
+                    <nav class="nvr-shortcut-bar overview-nvr-shortcut-bar" aria-label="NVR login shortcuts">
+                        <span class="nvr-shortcut-label">OPEN NVR LOGIN</span>
+                        <div class="nvr-shortcut-list" id="overviewNvrShortcuts"></div>
+                    </nav>
+
                     <div class="overview-heading">
                         <div>
                             <h3 class="portal-title">NVR Overview</h3>
@@ -168,136 +169,7 @@
                 </div>
 
                 <!-- ========================================================= -->
-                <!-- MODULE 2: CAMERA HEALTH (UP & DOWN)                       -->
-                <!-- ========================================================= -->
-                <div id="viewUpDown" class="view-panel hidden">
-
-                    <nav class="nvr-shortcut-bar" aria-label="NVR login shortcuts">
-                        <span class="nvr-shortcut-label">OPEN NVR LOGIN</span>
-                        <div class="nvr-shortcut-list" id="healthNvrShortcuts"></div>
-                    </nav>
-                    
-                    <!-- Login-Card Styled Search Box -->
-                    <div class="portal-card-container module-launcher-container">
-                        <div class="card login-style-card module-launcher-card">
-                            <div class="card-badge-icon">
-                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M23 7l-7 5 7 5V7z"></path>
-                                    <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
-                                </svg>
-                            </div>
-                            
-                            <div class="module-launcher-heading">
-                                <h3 class="portal-title">Camera Health</h3>
-                                <p class="portal-subtitle">Enter your NVR IP to inspect live camera streams</p>
-                            </div>
-
-                            <div class="portal-form module-launcher-form">
-                                <label class="field-label" for="upDownIpInput">IP ADDRESS</label>
-                                <input 
-                                    type="text" 
-                                    id="upDownIpInput" 
-                                    class="portal-input"
-                                    placeholder="Enter IP:" 
-                                    autocomplete="off"
-                                />
-                                
-                                <button class="btn-portal" id="btnCheckUpDown" onclick="submitUpDownScan()">
-                                    Check Cameras
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Collapsible Recovery Banner (Per-Line Camera Breakdown) -->
-                    <div id="recoveredBanner" class="alert-box green hidden">
-                        <div class="alert-header">
-                            <div class="alert-title">
-                                <strong>CAMERAS RESTORED & RECOVERED:</strong>
-                                <span id="recoveredBannerCount" class="chip-count green-chip">0 Cameras</span>
-                            </div>
-                            <button class="alert-close" onclick="dismissRecoveredBanner()">&times;</button>
-                        </div>
-                        <div id="recoveredItemsContainer" class="recovered-list-grid"></div>
-                    </div>
-
-                    <!-- Results Section (Visible only after scan!) -->
-                    <div id="upDownResultsArea" class="results-container hidden">
-                        
-                        <!-- Metric Cards -->
-                        <div class="metrics-grid">
-                            <div class="card metric-card">
-                                <span class="m-label">Total Cameras</span>
-                                <span id="upDownTotal" class="m-num">0</span>
-                                <span class="m-sub">Channels</span>
-                            </div>
-                            <div class="card metric-card">
-                                <span class="m-label">Working (UP)</span>
-                                <span id="upDownOnline" class="m-num green-text">0</span>
-                                <span class="m-sub">Live Stream Active</span>
-                            </div>
-                            <div class="card metric-card">
-                                <span class="m-label">Non-Working (DOWN)</span>
-                                <span id="upDownOffline" class="m-num red-text">0</span>
-                                <span class="m-sub">Signal Dropped</span>
-                            </div>
-                            <div class="card metric-card">
-                                <span class="m-label">Last 48h Recording</span>
-                                <span id="healthGapsFound" class="m-num amber-text">Waiting</span>
-                                <span class="m-sub" id="healthGapsFoundSub">Run a Playback Audit to load recording status</span>
-                            </div>
-                        </div>
-                        <p id="recordingMonitorStatus" class="audit-readonly-note">
-                            Camera Health checks do not start playback audits. Playback runs only when you request it.
-                        </p>
-
-                        <!-- Channels Table Card -->
-                        <div class="card table-card">
-                            <div class="table-toolbar">
-                                <div class="filter-group">
-                                    <button class="btn-filter active" id="fAll" onclick="setUpDownFilter('ALL')">
-                                        All (<span id="fCountAll">0</span>)
-                                    </button>
-                                    <button class="btn-filter red" id="fOffline" onclick="setUpDownFilter('OFFLINE')">
-                                        Offline Only (<span id="fCountOffline">0</span>)
-                                    </button>
-                                    <button class="btn-filter green" id="fOnline" onclick="setUpDownFilter('ONLINE')">
-                                        Online Only (<span id="fCountOnline">0</span>)
-                                    </button>
-                                </div>
-
-                                <div class="table-actions">
-                                    <input type="text" id="upDownSearch" placeholder="Filter by name, IP, channel..." oninput="onUpDownSearch()" />
-                                    <button class="btn-secondary" onclick="copyUpDownReport()">Copy Health Report</button>
-                                </div>
-                            </div>
-
-                            <div class="table-scroll">
-                                <table class="custom-table">
-                                    <thead>
-                                        <tr>
-                                            <th style="width: 80px;">Channel</th>
-                                            <th>Camera Name</th>
-                                            <th>Camera IP</th>
-                                            <th style="width: 140px;">Live Stream</th>
-                                            <th>Diagnostic Reason</th>
-                                            <th style="width: 180px; text-align: center;">Last 48h Recording</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="upDownTbody"></tbody>
-                                </table>
-                            </div>
-
-                            <div id="upDownNoResults" class="empty-state hidden">
-                                <p>No cameras match the current filter.</p>
-                            </div>
-                        </div>
-
-                    </div>
-                </div>
-
-                <!-- ========================================================= -->
-                <!-- MODULE 3: PLAYBACK & GAP AUDIT (RECORDING CONTINUITY)     -->
+                <!-- MODULE 2: PLAYBACK & GAP AUDIT (RECORDING CONTINUITY)     -->
                 <!-- ========================================================= -->
                 <div id="viewPlayback" class="view-panel hidden">
 
@@ -450,7 +322,7 @@
                 </div>
 
                 <!-- ========================================================= -->
-                <!-- MODULE 4: NVR STORAGE                                    -->
+                <!-- MODULE 3: NVR STORAGE                                    -->
                 <!-- ========================================================= -->
                 <div id="viewStorage" class="view-panel hidden">
                     <div class="portal-card-container">
@@ -651,6 +523,6 @@
     <!-- Toast Notification -->
     <div id="toastNotification" class="toast hidden">Copied to clipboard!</div>
 
-    <script src="js/app.js?v=20261219-nvr-overview-v2"></script>
+    <script src="js/app.js?v=20261219-nvr-overview-v3"></script>
 </body>
 </html>
